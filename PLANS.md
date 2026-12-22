@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 21 Aralık 2026 — M0 planı onaylandı. Uygulama kodu veya deney sonucu yok.
+**Durum** 22 Aralık 2026 — M0.1 tamamlandı. Projeye özel geliştirme araçları hazır. Uygulama kodu veya deney sonucu yok.
 
 **Çalışma biçimi** Bir aşamayı planla → Mert onaylasın → uygula ve test et → sonuçları yaz → commit et ve GitHub'a gönder → dur.
 
@@ -84,7 +84,18 @@ Kanıt taslağı:
 - Demo servisi Go standart kütüphanesindeki `net/http` paketini kullanacak. Yerel Go runner, Kind ve kubectl ile geçici deney ortamını yönetecek. Kanıtlar JSON ve Markdown biçiminde üretilecek.
 - M2'de Kubebuilder ve controller-runtime kullanılacak. Lisans olarak Apache-2.0 seçildi. Lisans dosyası henüz eklenmedi.
 
-**Ortam notu** Kurulu Go ve Kind sürümleri hedeflerden eski. Disk alanı kurulum öncesinde tekrar kontrol edilmeli. kubectl sürümü paket bilgilerinden doğrulandı, Snap kısıtı nedeniyle çalıştırılamadı. Docker daemon ve deney ortamı henüz test edilmedi.
+### M0.1 — Projeye özel geliştirme ortamı (tamamlandı)
+
+- [x] Linux amd64 için Go 1.27.5, Kind v0.33.0 ve kubectl v1.36.8 indirildi. Makefile'da sabitlenen SHA-256 değerleri kurulumdan önce doğrulandı.
+- [x] `.tools/` Git dışında tutuldu. Sistem Go, Kind ve kubectl dosyalarının SHA-256 değerleri kurulum öncesi ve sonrasında aynı kaldı.
+- [x] İkinci `make tools` çalıştırması indirme yapmadı. Araçların dosya kimlikleri, boyutları ve değişiklik zamanları aynı kaldı.
+- [x] Eksik Go kurulumu, bozuk indirme, bozuk Kind dosyası ve beklenmeyen Go sürümü denemelerinde doğrulama işlemi beklendiği gibi durdu.
+
+Repo kökünde `make help` komutları listeler. `make tools` araçları kurar ve doğrular. `make versions` yerel sürümleri gösterir. `make verify-tools` Go ve gofmt dosyalarını kurulumda kaydedilen değerlerle, Kind ve kubectl dosyalarını sabit SHA-256 değerleriyle karşılaştırır ve sürümleri kontrol eder. `make doctor` ayrıca kurulum için gerekli komutları, Docker CLI sürümünü ve disk durumunu gösterir. Tüm hedefler başarıyla çalıştı.
+
+Makefile araçları doğrudan `.tools/` altından çağırır. Terminalde proje Go sürümünü kullanmak için `GOTOOLCHAIN=local .tools/go/bin/go version` çalıştırılabilir. Sistem PATH ayarı değişmedi.
+
+**Kapsam** Docker daemon ve cluster bağlantısı test edilmedi. [Kind v0.33.0 sürüm kaydındaki](https://github.com/kubernetes-sigs/kind/releases/tag/v0.33.0) deney imajı `kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed` olarak planlandı. İmaj indirilmedi. M1.5 öncesinde disk alanı ve ağ izolasyonu tekrar değerlendirilecek.
 
 ### M1 — Yerel doğrulama çekirdeği: manuel ve otomasyona uygun demo
 
@@ -144,8 +155,7 @@ Kanıt taslağı:
 
 ## 5. Açık kararlar
 
-- Kurulum öncesinde kubectl patch sürümünü, araç sağlama toplamlarını ve Kind node image digest'ini doğrula.
-- M1 öncesinde ağ ve kimlik izolasyonunu nasıl uygulayacağımızı, timeout değerlerini, temizleme kontrollerini ve kanıt saklama süresini belirle.
+- M1 deneylerinden önce ağ ve kimlik izolasyonunu nasıl uygulayacağımızı, timeout değerlerini, temizleme kontrollerini ve kanıt saklama süresini belirle.
 - M2 öncesinde Kubebuilder ve controller-runtime sürümlerini, API group'u, CRD adını (`ValidationRun` önerisi), spec ve status sözleşmesini ve kontrol ortamının deney ortamından nasıl ayrılacağını kararlaştır.
 - AI sağlayıcısı, retry limitleri, performans threshold'ları: ilgili aşamada seçilecek.
 
@@ -155,5 +165,6 @@ Kanıt taslağı:
 |---|---|---|
 | 2026-12-21 | M0 taslak | Ad KubeVerdict; repo adı kube-verdict. İlk hedef izole runtime doğrulaması, AI daha sonra. AGENTS.md ve PLANS.md oluşturuldu. Kod/benchmark yok. |
 | 2026-12-21 | M0 onaylandı | Mert teknik seçimleri, proje özelinde araç yönetimini ve her tamamlanan aşamada GitHub'a commit gönderilmesini onayladı. |
+| 2026-12-22 | M0.1 tamamlandı | Projeye özel araçlar kuruldu. Sürüm, bütünlük, tekrarlı kurulum ve hata kontrolleri geçti. M1 başlamadı. |
 
-**Sıradaki adım** Projeye özel geliştirme ortamının hazırlığını planla. Kurulum ve M1 uygulaması henüz başlamadı.
+**Sıradaki adım** M1.1 için Go module ve ilk HTTP servisinin kapsamını, dosyalarını ve kabul testini Mert ile netleştir. Uygulama onayını bekle.

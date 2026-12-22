@@ -1,0 +1,84 @@
+SHELL := /bin/bash
+.SHELLFLAGS := -eu -o pipefail -c
+.ONESHELL:
+.DEFAULT_GOAL := help
+
+# Linux/amd64 release artifacts. Update each version and checksum together.
+GO_VERSION := 1.27.5
+KIND_VERSION := v0.33.0
+KUBECTL_VERSION := v1.36.8
+GO_SHA := 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+KIND_SHA := aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+KUBECTL_SHA := ce77dd448bc306a1dee7b5913fa805b2dd1d6039340b8032b17be1b1c0c79f4d
+
+export GOTOOLCHAIN := local
+GO := .tools/go/bin/go
+KIND := .tools/bin/kind
+KUBECTL := .tools/bin/kubectl
+
+.PHONY: help tools prerequisites install-tools verify-tools versions doctor
+
+help:
+	@printf '%s\n' \
+	  'make tools         Install and verify pinned tools under .tools/ (Linux amd64)' \
+	  'make verify-tools  Check local files and expected versions offline' \
+	  'make versions      Show project tool versions' \
+	  'make doctor        Check prerequisites, local tools, Docker CLI and disk space'
+
+prerequisites:
+	@[[ "$$(uname -sm)" == "Linux x86_64" ]] || { echo 'Expected Linux amd64' >&2; exit 1; }
+	for cmd in curl tar gzip sha256sum mktemp; do
+	  command -v "$$cmd" >/dev/null || { echo "Missing $$cmd" >&2; exit 1; }
+	done
+
+install-tools: prerequisites
+	@mkdir -p .tools/bin
+	stage=$$(mktemp -d .tools/install.XXXXXXXX)
+	trap 'rm -rf -- "$$stage"' EXIT
+	download() {
+	  echo "Downloading $$1"
+	  curl --proto '=https' --fail --silent --show-error --location \
+	    --connect-timeout 15 --max-time 300 --retry 2 --output "$$stage/$$1" "$$2"
+	  printf '%s  %s\n' "$$3" "$$stage/$$1" | sha256sum --check
+	}
+	if [[ ! -d .tools/go ]]; then
+	  download go.tar.gz "https://go.dev/dl/go$(GO_VERSION).linux-amd64.tar.gz" "$(GO_SHA)"
+	  tar -xzf "$$stage/go.tar.gz" -C "$$stage"
+	  (cd "$$stage/go" && sha256sum bin/go bin/gofmt > .bin.sha256)
+	  mv -T "$$stage/go" .tools/go
+	fi
+	install_cli() {
+	  if printf '%s  %s\n' "$$3" ".tools/bin/$$1" | sha256sum --check --status 2>/dev/null; then
+	    return
+	  fi
+	  download "$$1" "$$2" "$$3"
+	  chmod 755 "$$stage/$$1"
+	  mv -T "$$stage/$$1" ".tools/bin/$$1"
+	}
+	install_cli kind "https://github.com/kubernetes-sigs/kind/releases/download/$(KIND_VERSION)/kind-linux-amd64" "$(KIND_SHA)"
+	install_cli kubectl "https://dl.k8s.io/release/$(KUBECTL_VERSION)/bin/linux/amd64/kubectl" "$(KUBECTL_SHA)"
+
+# Share the same offline checks after installation and on demand.
+tools: install-tools
+tools verify-tools:
+	@[[ -d .tools/go ]] || { echo 'Missing Go installation. Run make tools.' >&2; exit 1; }
+	(cd .tools/go && sha256sum --check .bin.sha256) || {
+	  echo 'Invalid Go installation. Move .tools/go aside and run make tools.' >&2
+	  exit 1
+	}
+	printf '%s  %s\n' "$(KIND_SHA)" "$(KIND)" "$(KUBECTL_SHA)" "$(KUBECTL)" | sha256sum --check
+	$(GO) version | grep -Fx 'go version go$(GO_VERSION) linux/amd64' || {
+	  echo 'Expected Go $(GO_VERSION). Move .tools/go aside and run make tools.' >&2
+	  exit 1
+	}
+	$(KIND) version | grep -F 'kind $(KIND_VERSION) '
+	$(KUBECTL) version --client --kubeconfig=/dev/null | grep -Fx 'Client Version: $(KUBECTL_VERSION)'
+
+versions:
+	@$(GO) version
+	$(KIND) version
+	$(KUBECTL) version --client --kubeconfig=/dev/null
+
+doctor: prerequisites verify-tools
+	@docker --version
+	df -h .
