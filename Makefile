@@ -18,7 +18,7 @@ KIND := .tools/bin/kind
 KUBECTL := .tools/bin/kubectl
 DEMO_IMAGE := kube-verdict-demo:local
 
-.PHONY: help tools prerequisites install-tools verify-tools versions doctor run test image test-image test-sandbox test-patches
+.PHONY: help tools prerequisites install-tools verify-tools versions doctor run test test-verdict image test-image test-sandbox test-patches
 
 help:
 	@printf '%s\n' \
@@ -28,6 +28,7 @@ help:
 	  'make doctor        Check prerequisites, local tools, Docker CLI and disk space' \
 	  'make run           Start the demo on http://127.0.0.1:8080/healthz' \
 	  'make test          Run Go tests' \
+	  'make test-verdict  Show decisions for local evidence fixtures (no cluster)' \
 	  'make image         Build the demo with the local Docker engine' \
 	  'make test-image    Build and test three filesystem configurations' \
 	  'make test-sandbox  Verify isolation in a disposable local Kind cluster' \
@@ -38,6 +39,9 @@ run:
 
 test:
 	$(GO) test ./...
+
+test-verdict:
+	$(GO) test -v -count=1 ./internal/validation
 
 image:
 	docker --host unix:///var/run/docker.sock build --network=none -f build/demo-app/Dockerfile -t $(DEMO_IMAGE) .

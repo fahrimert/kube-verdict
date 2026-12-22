@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 22 Aralık 2026 — M1.6 tamamlandı. Üç Kubernetes senaryosu iki geçici Kind cluster'ında aynı sonuçları verdi. Genel karar motoru M1.7 kapsamında.
+**Durum** 22 Aralık 2026 — M1.7 tamamlandı. Bağımsız karar motoru yerel testlerden geçti. Canlı Kubernetes deneylerini bu motora bağlamak M1.8 kapsamında.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -60,7 +60,7 @@ Demo uygulaması sadece sentetik veriyle çalışır, başlatılırken `/tmp` al
 | B: salt okunur root FS + sınırlı `emptyDir` ile `/tmp` | Hedef ihlal giderilmiş | Smoke başarılı | PASS (yalnızca MVP kontrolleri) |
 | Baseline sağlıksız / ortam hatası / kanıt eksik | Belirli olmayabilir | Belirli olmayabilir | INCONCLUSIVE |
 
-Bu tablo deneyin beklenen sonuçlarını gösterir. A ve B aynı imaj ve test prosedürüyle ayrı Pod'larda değerlendirildi. [M1.6 raporu](docs/experiments/readonly-root-filesystem.md) gözlemleri içerir. Sağlıksız baseline ve eksik kanıt için karar kuralları M1.7'de sınanacak.
+Bu tablo deneyin beklenen sonuçlarını gösterir. A ve B aynı imaj ve test prosedürüyle ayrı Pod'larda değerlendirildi. [M1.6 raporu](docs/experiments/readonly-root-filesystem.md) gözlemleri içerir. Sağlıksız baseline ve eksik kanıt için karar kuralları M1.7'de yerel testlerle sınandı.
 
 Kanıt taslağı:
 - Run ID, zaman, test ortamı kimliği, image ve manifest/patch özeti veya hash'i.
@@ -186,9 +186,24 @@ Docker tmpfs deneyi, Kubernetes `emptyDir` testinden ayrıdır. Kubernetes senar
 
 Pod başına gözlem süresi 60 saniye, her HTTP isteği için zaman aşımı 2 saniye. Ham çıktı terminalde gösterilir. Geçici dosyalar deney sonunda silinir, özet rapor repoda tutulur. Bu test sabit üç senaryonun beklenen davranışlarını karşılaştırır. Genel karar motorunu henüz içermez.
 
+#### M1.7 — Bağımsız karar motoru (tamamlandı)
+
+[`Evaluate`](internal/validation/verdict.go) bir baseline ve bir adayın gözlemlerini karşılaştırarak karar ve gerekçe döndürür. Kubernetes'e bağlanmaz. Deney ortamı, canlı Pod'a uygulanan değişiklik ve imaj eşleşmesi doğrulanmış olmalıdır. Baseline'ın hedef ihlali taşıması ve sağlıklı çalışması gerekir.
+
+| Kanıt | Karar |
+|---|---|
+| Hedef politika, readiness ve HTTP smoke başarılı | `PASS` |
+| Doğrulanmış politika ihlali veya başarısız HTTP smoke sonucu | `FAIL` |
+| Başlangıçta salt okunur `/tmp` hatası, çıkış kodu 1, hazır olmayan Pod ve çalıştırılamayan smoke | `FAIL` |
+| Sağlıksız baseline, farklı imaj, altyapı sorunu, açıklanamayan kapanış, eksik veya çelişkili ölçüm | `INCONCLUSIVE` |
+
+`make test-verdict` her örneğin kararını ve gerekçesini gösterir. M1.6 gözlemleri elle test girdilerine aktarıldı. A için `FAIL`, B için `PASS` üretildi. 23 senaryo beklenen kararı verdi. Ayrıca adayın üç kontrolü için 125 olası durum birleşimi sınandı. Yalnızca üçü de başarılıyken `PASS` üretildi. `internal/validation` paketinin ifade kapsamı %100. Tüm paketlerin testleri, yarış denetimi, `go vet`, biçim ve derleme kontrolleri geçti.
+
+**Sınır** M1.7 sonuçları verilen kanıtın doğruluğuna bağlıdır. Ham loglardan hata türünü çıkarma, güvenilir ölçümleri toplama ve adayın gerçekten uygulandığını doğrulama M1.8 çalıştırıcısının sorumluluğudur. `PASS` yalnızca ölçülen MVP kontrollerini kapsar.
+
 **Kalan adımlar ve dosyalar**
 
-1. M1.7–M1.9 — `internal/validation/` altında karar tablosunu birim testleriyle doğrula. `cmd/runner/` ve `internal/evidence/` ile deneyleri, raporlamayı ve temizlemeyi otomatikleştir.
+1. M1.8–M1.9 — `cmd/runner/` ile deneyleri karar motoruna bağla. `internal/evidence/` ile raporlamayı ve temizleme sonucunun kaydını otomatikleştir.
 2. M1.10 — `test/e2e/` ile temiz ortamda tekrarlanabilirliği kontrol et. Deney raporunu güncelle.
 
 **Kabul kontrolleri**
@@ -256,5 +271,6 @@ Pod başına gözlem süresi 60 saniye, her HTTP isteği için zaman aşımı 2 
 | 2026-12-22 | M1.4 tamamlandı | Yerel Docker'da salt okunur kök ile başlangıç hatası tekrarlandı. Yazılabilir tmpfs ile üç HTTP kontrolü geçti. Deney container'ları temizlendi. |
 | 2026-12-22 | M1.5 tamamlandı | İki geçici Kind cluster'ında seçili giriş ve çıkış trafiği engellendi. Kontrol hedefi çalışmaya devam etti. Deney kaynakları temizlendi. |
 | 2026-12-22 | M1.6 tamamlandı | A iki kez salt okunur dosya sistemi hatasıyla kapandı. B iki kez hazır oldu ve smoke testi geçti. |
+| 2026-12-22 | M1.7 tamamlandı | Bağımsız karar motoru 23 senaryoda ve 125 kontrol birleşiminde sınandı. M1.6 örnekleri A için FAIL, B için PASS verdi. |
 
-**Sıradaki adım** M1.7 kapsamında gözlemleri gerekçeli PASS, FAIL veya INCONCLUSIVE kararına dönüştüren bağımsız motoru geliştir.
+**Sıradaki adım** M1.8 kapsamında canlı deney gözlemlerini toplayıp `validation.Evaluate` fonksiyonuna ileten yerel Go çalıştırıcısını geliştir.
