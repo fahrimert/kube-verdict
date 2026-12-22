@@ -34,5 +34,6 @@ on exit. If node ownership cannot be verified, it stops and reports the run
 name for inspection. Never publish the temporary kubeconfig.
 
 For the [read-only filesystem experiment](../../docs/experiments/readonly-root-filesystem.md),
-run `make test-patches` with `jq` installed. This runs the isolation checks
-first, then compares the three demo Deployments before tearing down the cluster.
+run `make validate` with `jq` installed. This runs the isolation checks first,
+then compares the three demo Deployments and prints verdicts after teardown.
+Use `make test-patches` to also assert the documented outcomes.

@@ -11,7 +11,7 @@ Follow the [Kind prerequisites](../../test/sandbox/README.md) and install
 demo image and the two prerequisite images already present.
 
 ```sh
-make test-patches
+make validate
 ```
 
 Each run creates a temporary single-node cluster. The experiment starts only
@@ -27,16 +27,27 @@ expected security settings and mounts.
 | [Candidate A](../../deploy/demo/candidate-a.yaml) | Yes | None | Exit 1 during startup. HTTP checks could not run. |
 | [Candidate B](../../deploy/demo/candidate-b.yaml) | Yes | 16 MiB memory-backed `emptyDir` at `/tmp` | Ready. All three HTTP checks returned 200 and `ok`. |
 
-The test expects candidate A to fail **for a specific reason**. It checks
-the exit code and the startup log for a read-only filesystem error at the
-temporary file path. A timeout, image pull failure, or unhealthy baseline
-stops the comparison. A successful test command means the observations
-matched the table, including the failure of A.
+The Go runner launches the existing sandbox script. After successful cleanup
+it reads the live observations and evaluates each candidate against the same
+baseline. It recognizes the demo's read-only startup failure only when the
+termination, log and readiness evidence agree. A timeout, image pull failure,
+or unhealthy baseline stops the comparison. Unknown failures or missing
+measurements yield `INCONCLUSIVE`.
+
+| Command | What a zero exit code means |
+|---|---|
+| `make validate` | Both candidates received a conclusive decision. A rejected candidate can produce `FAIL` in a successful run. |
+| `make test-patches` | The live run also reproduced the documented decisions, A = `FAIL` and B = `PASS`. |
+
+Both commands create their own sandbox. Use `make test-verdict` to exercise
+only the decision rules offline.
 
 The observation window is 60 seconds per Pod, with a five-second timeout per
 poll. The demo checks each endpoint from inside the container with a two-second
-HTTP timeout. Raw output goes to the terminal. The temporary kubeconfig,
-Pod snapshots and image archive are removed during teardown.
+HTTP timeout. The runner requests cancellation after ten minutes and allows
+time for cleanup. The terminal shows the experiment steps and decisions.
+The temporary kubeconfig, Pod snapshots, startup logs and image archive are
+removed during teardown.
 
 ## Observations on 2026-12-22
 

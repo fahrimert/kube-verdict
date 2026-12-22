@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-# Run from the repository root via make test-sandbox.
+# Run from the repository root via make test-sandbox or the Go runner.
 set -euo pipefail
+if [[ ${1:-} == patches ]]; then
+    # Reserve the original stdout for JSON observations. Keep logs separate.
+    exec 3>&1 1>&2
+fi
 umask 077
 export LC_ALL=C
 unset DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy

@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 22 Aralık 2026 — M1.7 tamamlandı. Bağımsız karar motoru yerel testlerden geçti. Canlı Kubernetes deneylerini bu motora bağlamak M1.8 kapsamında.
+**Durum** 22 Aralık 2026 — M1.8 tamamlandı. Yerel Go çalıştırıcısı iki canlı Kubernetes deneyinde A için FAIL, B için PASS üretti. Kalıcı kanıt raporları M1.9 kapsamında.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -201,9 +201,21 @@ Pod başına gözlem süresi 60 saniye, her HTTP isteği için zaman aşımı 2 
 
 **Sınır** M1.7 sonuçları verilen kanıtın doğruluğuna bağlıdır. Ham loglardan hata türünü çıkarma, güvenilir ölçümleri toplama ve adayın gerçekten uygulandığını doğrulama M1.8 çalıştırıcısının sorumluluğudur. `PASS` yalnızca ölçülen MVP kontrollerini kapsar.
 
+#### M1.8 — Canlı deneylerden otomatik karar (tamamlandı)
+
+`make validate`, [Go çalıştırıcısını](cmd/runner/main.go) derleyip başlatır. Çalıştırıcı mevcut Kind betiğiyle ortamı kurar, ağ kontrollerini ve üç Deployment deneyini yürütür. Betik doğruladığı Pod'lardan JSON kayıtlarını ayrı bir kanaldan iletir. Çalıştırıcı kayıt sırasını ve Pod kimliklerini kontrol eder, gözlemleri `validation.Evaluate` fonksiyonuna aktarır. Sonuçlar temizlik başarılı olduktan sonra terminalde görünür.
+
+- `make validate` iki aday için de kesin bir karar üretildiğinde başarıyla tamamlanır. Tek bir yama için FAIL, o yamanın reddedildiğini gösterir.
+- `make test-patches` aynı akışta ayrıca A için FAIL ve B için PASS bekler. Bu beklenti karar motorunun girdisi değildir.
+- Sağlıksız baseline sonraki deneyleri durdurur. Ortam, ölçüm veya temizlik hatası olumlu karar üretmez. Çalıştırıcı 10 dakika sonunda iptal ister ve temizliğe süre tanır.
+
+`kv-fd8add2f-448` ve `kv-f67e7b3d-ff8` çalıştırmalarında A, `/tmp` yazma hatasıyla 1 kodunu döndürdü. B hazır oldu ve HTTP kontrollerini geçti. Docker'da iki deneye ait node, demo container'ı veya ağ kalmadı. Yerel testlerde adayların ölçümleri yer değiştirince kararlar da yer değiştirdi. Temizlik hatası taklit edildiğinde kararlar yayımlanmadı.
+
+**Sınır** Hata tanıma şu an demo uygulamasının bilinen başlangıç ve HTTP hata biçimlerine bağlı. Tanınmayan bir hata yama aleyhinde kanıt sayılmaz. Ölçümler bellekte işlenir, henüz kalıcı rapor yazılmaz.
+
 **Kalan adımlar ve dosyalar**
 
-1. M1.8–M1.9 — `cmd/runner/` ile deneyleri karar motoruna bağla. `internal/evidence/` ile raporlamayı ve temizleme sonucunun kaydını otomatikleştir.
+1. M1.9 — `internal/evidence/` ile raporlamayı ve temizleme sonucunun kaydını otomatikleştir.
 2. M1.10 — `test/e2e/` ile temiz ortamda tekrarlanabilirliği kontrol et. Deney raporunu güncelle.
 
 **Kabul kontrolleri**
@@ -272,5 +284,6 @@ Pod başına gözlem süresi 60 saniye, her HTTP isteği için zaman aşımı 2 
 | 2026-12-22 | M1.5 tamamlandı | İki geçici Kind cluster'ında seçili giriş ve çıkış trafiği engellendi. Kontrol hedefi çalışmaya devam etti. Deney kaynakları temizlendi. |
 | 2026-12-22 | M1.6 tamamlandı | A iki kez salt okunur dosya sistemi hatasıyla kapandı. B iki kez hazır oldu ve smoke testi geçti. |
 | 2026-12-22 | M1.7 tamamlandı | Bağımsız karar motoru 23 senaryoda ve 125 kontrol birleşiminde sınandı. M1.6 örnekleri A için FAIL, B için PASS verdi. |
+| 2026-12-22 | M1.8 tamamlandı | Go çalıştırıcısı iki geçici Kind ortamında gözlemleri toplayıp otomatik karar üretti. Her iki ortamın temizliği doğrulandı. |
 
-**Sıradaki adım** M1.8 kapsamında canlı deney gözlemlerini toplayıp `validation.Evaluate` fonksiyonuna ileten yerel Go çalıştırıcısını geliştir.
+**Sıradaki adım** M1.9 kapsamında kararları, doğrulanan ölçümleri ve temizleme durumunu JSON ve Markdown raporlarına kaydet.

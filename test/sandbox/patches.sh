@@ -39,8 +39,9 @@ check_live_pod() {
 }
 
 compare_patches() {
-    local scenario deadline pod uid image_id baseline_id="" ready restarts exit_code logs checks
+    local scenario deadline pod uid image_id ready restarts exit_code checks check_status
     local snapshot="$dir/pod.json"
+    local check_ok=$'/healthz 200 ok\n/readyz 200 ok\n/smoke 200 ok'
     check_manifests
     for scenario in baseline candidate-a candidate-b; do
         echo "=== $scenario ==="
@@ -64,25 +65,44 @@ compare_patches() {
         pod=$(jq -er '.metadata.name' "$snapshot")
         uid=$(jq -er '.metadata.uid' "$snapshot")
         image_id=$(jq -er '.status.containerStatuses[0].imageID | select(length > 0)' "$snapshot")
-        if [[ "$scenario" == baseline ]]; then baseline_id=$image_id; fi
-        [[ "$image_id" == "$baseline_id" ]] || { echo "Image changed" >&2; return 1; }
         restarts=$(jq -er '.status.containerStatuses[0].restartCount' "$snapshot")
         echo "Pod=$pod imageID=$image_id ready=$ready restarts=$restarts"
         k -n "$ns" get events --field-selector "involvedObject.uid=$uid" -o custom-columns=TYPE:.type,REASON:.reason
-        k -n "$ns" get events --field-selector "involvedObject.uid=$uid,type=Warning" \
-            -o json | jq -r '.items[] | [.reason, .message] | @tsv'
+        check_status=null
+        checks=""
+        : > "$dir/startup.log"
         if [[ -n "$exit_code" ]]; then
-            logs=$(k -n "$ns" logs "$pod" -c demo --previous --tail=5 2>/dev/null ||
-                   k -n "$ns" logs "$pod" -c demo --tail=5)
-            echo "exit=$exit_code HTTP=NOT_RUN $logs"
-            [[ "$scenario" == candidate-a && "$ready" == false && "$exit_code" == 1 &&
-               "$logs" == *"Demo startup failed:"*"/tmp/kube-verdict-"*"read-only file system"* ]] || return 1
+            # Match the log to the termination recorded in this snapshot.
+            local previous=()
+            if ! jq -e '.status.containerStatuses[0].state.terminated' "$snapshot" >/dev/null; then
+                previous=(--previous)
+            fi
+            k -n "$ns" logs "$pod" -c demo "${previous[@]}" --tail=5 --limit-bytes=4096 > "$dir/startup.log"
+            echo "exit=$exit_code HTTP=NOT_RUN"
         else
-            [[ "$restarts" == 0 ]] || { echo "$scenario: unexpected restart" >&2; return 1; }
-            k -n "$ns" logs "$pod" -c demo --tail=5
-            checks=$(k -n "$ns" exec "$pod" -c demo -- /demo-app -check)
-            printf '%s\n' "$checks"
-            [[ "$scenario" != candidate-a && "$checks" == $'/healthz 200 ok\n/readyz 200 ok\n/smoke 200 ok' ]] || return 1
+            check_status=0
+            checks=$(k -n "$ns" exec "$pod" -c demo -- /demo-app -check 2>&1) || check_status=$?
+            if [[ "$check_status" == 0 && "$checks" == "$check_ok" ]]; then
+                printf '%s\n' "$checks"
+            else
+                echo "HTTP check did not complete successfully (status $check_status)" >&2
+            fi
+            # Reject a restart or replacement between readiness and the smoke check.
+            k -n "$ns" get pod "$pod" -o json | jq -e --arg uid "$uid" '
+                .metadata.uid == $uid and .status.containerStatuses[0].restartCount == 0
+                and any(.status.conditions[]?; .type == "Ready" and .status == "True")
+            ' >/dev/null || { echo "$scenario: unstable Pod" >&2; return 1; }
+        fi
+        jq -c --arg scenario "$scenario" --argjson ready "$ready" \
+            --argjson exitCode "${exit_code:-null}" --rawfile logs "$dir/startup.log" \
+            --argjson checkStatus "$check_status" --arg checks "$checks" '
+            {scenario: $scenario, uid: .metadata.uid, image: .status.containerStatuses[0].imageID,
+             readOnly: .spec.containers[0].securityContext.readOnlyRootFilesystem,
+             ready: $ready, exitCode: $exitCode, logs: $logs, checkStatus: $checkStatus, checks: $checks}
+        ' "$snapshot" >&3
+        if [[ "$scenario" == baseline && ( "$ready" != true || "$check_status" != 0 || "$checks" != "$check_ok" ) ]]; then
+            echo "Baseline unhealthy, skipping candidates" >&2
+            return 1
         fi
         k -n "$ns" delete deployment demo --cascade=foreground --wait --timeout=45s
         k -n "$ns" get pods -l app=demo -o json | jq -e '.items | length == 0' >/dev/null
