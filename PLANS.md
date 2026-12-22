@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 22 Aralık 2026 — M1.3 tamamlandı. Demo servisinin dosya temizliği ve eşzamanlı istek testleri geçti. Kubernetes yama deneyi henüz yapılmadı.
+**Durum** 22 Aralık 2026 — M1.4 tamamlandı. Aynı Docker imajıyla üç dosya sistemi senaryosu iki kez doğrulandı. Kubernetes yama deneyi henüz yapılmadı.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -138,9 +138,27 @@ Yeni bir test, geçici dosyanın yerine aynı adla başka bir dosya konduğunda 
 - `internal/demo/server_test.go` aynı dizini kullanan sekiz paralel görevle 40 readiness ve 40 smoke isteğini doğrudan HTTP işleyicisine gönderiyor. Her istek 200 ve `ok` döndürdü. Dizinde yalnızca önceden bulunan aynı ön ekli dosya kaldı ve içeriği korundu.
 - `make test`, `go vet ./...`, `gofmt`, `go mod tidy -diff` ve derleme geçti. `go test -race -shuffle=on -count=20 -timeout=60s ./...` veri yarışı bildirmedi. `go test -cover ./internal/demo` paket için %88,6 ifade kapsamı ölçtü. Testler yerel ve izole geçici dizinlerde çalıştı.
 
+#### M1.4 — Demo uygulamasının container imajı (tamamlandı)
+
+`make image`, `build/demo-app/Dockerfile` ile `kube-verdict-demo:local` imajını oluşturur. İlk aşama Go uygulamasını statik olarak derler. Son aşama boş bir imaja yalnızca programı ve boş bir `/tmp` dizinini kopyalar. Uygulamanın kullanıcı ve grup kimliği 65532 olarak ayarlandı. `make run` yalnızca localhost üzerinde dinlemeye devam eder.
+
+`make test-image` imajı derler ve `build/demo-app/test-image.sh` ile aynı imaj kimliğini üç geçici container'da sınar. Testler yerel Docker soketini kullanır. Container'lar dış ağa bağlanmaz ve host üzerinde port yayımlamaz. `/demo-app -check` container içinden üç HTTP kontrolüne de 200 ve `ok` yanıtı gelmesini bekler.
+
+**Gözlem** Mert'in `make test-image` çalıştırması ve Codex'in aynı imaj kimliğiyle tekrarladığı test aynı sonuçları verdi. Kullanılan yerel imaj kimliği `sha256:6e939d7dbe7204038b1489077f0bb2a63f5d1c9ca78d620dd77795e2d65b06fb`. Kullanıcı ve grup `65532:65532`. Her senaryoda yeni bir container kullanıldı.
+
+| Senaryo | İki çalıştırmada da gözlenen sonuç |
+|---|---|
+| Yazılabilir kök dosya sistemi | `/healthz`, `/readyz` ve `/smoke` 200 ve `ok` döndürdü. |
+| Salt okunur kök dosya sistemi | Açılışta `/tmp` altında dosya oluşturma işlemi `read-only file system` hatası verdi. Program HTTP sunucusunu başlatmadan kod 1 ile çıktı. |
+| Salt okunur kök ve 16 MiB yazılabilir `/tmp` tmpfs | `/healthz`, `/readyz` ve `/smoke` 200 ve `ok` döndürdü. |
+
+Docker tmpfs deneyi, Kubernetes `emptyDir` testinden ayrıdır. Kubernetes senaryoları M1.6 kapsamında doğrulanacak.
+
+**Kontroller** Yerel derleme, `make test`, `go test -race -count=1 ./...`, `go vet ./...`, `go mod tidy -diff`, biçim ve Bash sözdizimi kontrolleri geçti. İkinci deneyden sonra imaj kimliğiyle filtrelenen `docker container ls -a` çıktısı boştu. İmaj yerelde duruyor. Tekrar derlemeden sınamak için `bash build/demo-app/test-image.sh kube-verdict-demo:local` çalıştırılabilir.
+
 **Kalan adımlar ve dosyalar**
 
-1. M1.4–M1.6 — `build/demo-app/Dockerfile` ve `deploy/demo/` altındaki üç manifest ile manuel deney yap. Dış erişim kısıtlarını negatif testlerle doğrula.
+1. M1.5–M1.6 — Geçici Kind ortamını hazırla. Dış erişim kısıtlarını negatif testlerle doğrula ve `deploy/demo/` altındaki üç manifest ile manuel deney yap.
 2. M1.7–M1.9 — `internal/validation/` altında karar tablosunu birim testleriyle doğrula. `cmd/runner/` ve `internal/evidence/` ile deneyleri, raporlamayı ve temizlemeyi otomatikleştir.
 3. M1.10 — `test/e2e/` ile temiz ortamda tekrarlanabilirliği kontrol et. Yöntemi ve gerçek sonuçları `docs/experiments/readonly-root-filesystem.md` içinde belgele.
 
@@ -207,5 +225,6 @@ Yeni bir test, geçici dosyanın yerine aynı adla başka bir dosya konduğunda 
 | 2026-12-22 | M1.1 tamamlandı | Go modülü ve yerel HTTP servisi eklendi. Üç HTTP testi ve port çakışması kontrolü geçti. Rutin teknik kararları Codex alacak. |
 | 2026-12-22 | M1.2 tamamlandı | Başlangıçta yazma zorunlu. Dizin kaybı, toparlanma ve eşzamanlı HTTP kontrolleri doğrulandı. |
 | 2026-12-22 | M1.3 tamamlandı | Dört otomatik test eklendi. Temizlikte değiştirilen dosyanın silinmesi hatası düzeltildi. |
+| 2026-12-22 | M1.4 tamamlandı | Yerel Docker'da salt okunur kök ile başlangıç hatası tekrarlandı. Yazılabilir tmpfs ile üç HTTP kontrolü geçti. Deney container'ları temizlendi. |
 
-**Sıradaki adım** M1.4 kapsamında demo uygulamasını root yetkisi gerektirmeyen bir container imajı olarak paketle ve yerel çalışmasını doğrula.
+**Sıradaki adım** M1.5 kapsamında geçici Kind ortamı için ayrı kubeconfig, açık context, ağ izolasyonu ve sahiplik kontrollü temizleme adımlarını hazırla.

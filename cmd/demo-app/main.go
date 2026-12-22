@@ -1,6 +1,9 @@
 package main
 
 import (
+	"flag"
+	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"time"
@@ -9,13 +12,23 @@ import (
 )
 
 func main() {
+	addr := flag.String("listen", "127.0.0.1:8080", "HTTP listen address")
+	check := flag.Bool("check", false, "check the local demo on port 8080 and exit")
+	flag.Parse()
+	if *check {
+		if err := checkDemo(http.DefaultTransport); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+
 	handler, err := demo.NewHandler("/tmp")
 	if err != nil {
 		log.Fatalf("Demo startup failed: %v", err)
 	}
 
 	server := &http.Server{
-		Addr:              "127.0.0.1:8080",
+		Addr:              *addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
@@ -27,4 +40,31 @@ func main() {
 	if err := server.ListenAndServe(); err != nil {
 		log.Fatalf("Demo server failed: %v", err)
 	}
+}
+
+// checkDemo runs inside the container without a shell or a published port.
+func checkDemo(transport http.RoundTripper) error {
+	client := &http.Client{
+		Transport: transport,
+		Timeout:   2 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	for _, path := range []string{"/healthz", "/readyz", "/smoke"} {
+		resp, err := client.Get("http://127.0.0.1:8080" + path)
+		if err != nil {
+			return err
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 4))
+		resp.Body.Close()
+		if err != nil {
+			return err
+		}
+		if resp.StatusCode != http.StatusOK || string(body) != "ok\n" {
+			return fmt.Errorf("%s: unexpected response (HTTP %d)", path, resp.StatusCode)
+		}
+		fmt.Printf("%s %d ok\n", path, resp.StatusCode)
+	}
+	return nil
 }

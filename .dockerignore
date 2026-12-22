@@ -1,0 +1,9 @@
+**
+!go.mod
+!cmd/
+!cmd/demo-app/
+!cmd/demo-app/*.go
+!internal/
+!internal/demo/
+!internal/demo/*.go
+**/*_test.go

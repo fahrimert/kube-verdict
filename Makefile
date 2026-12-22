@@ -16,8 +16,9 @@ export GOCACHE := $(CURDIR)/.tools/go-build
 GO := .tools/go/bin/go
 KIND := .tools/bin/kind
 KUBECTL := .tools/bin/kubectl
+DEMO_IMAGE := kube-verdict-demo:local
 
-.PHONY: help tools prerequisites install-tools verify-tools versions doctor run test
+.PHONY: help tools prerequisites install-tools verify-tools versions doctor run test image test-image
 
 help:
 	@printf '%s\n' \
@@ -26,13 +27,21 @@ help:
 	  'make versions      Show project tool versions' \
 	  'make doctor        Check prerequisites, local tools, Docker CLI and disk space' \
 	  'make run           Start the demo on http://127.0.0.1:8080/healthz' \
-	  'make test          Run Go tests'
+	  'make test          Run Go tests' \
+	  'make image         Build the demo with the local Docker engine' \
+	  'make test-image    Build and test three filesystem configurations'
 
 run:
 	$(GO) run ./cmd/demo-app
 
 test:
 	$(GO) test ./...
+
+image:
+	docker --host unix:///var/run/docker.sock build --network=none -f build/demo-app/Dockerfile -t $(DEMO_IMAGE) .
+
+test-image: image
+	bash build/demo-app/test-image.sh $(DEMO_IMAGE)
 
 prerequisites:
 	@[[ "$$(uname -sm)" == "Linux x86_64" ]] || { echo 'Expected Linux amd64' >&2; exit 1; }
