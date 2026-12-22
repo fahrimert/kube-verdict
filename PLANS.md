@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 22 Aralık 2026 — M1.4 tamamlandı. Aynı Docker imajıyla üç dosya sistemi senaryosu iki kez doğrulandı. Kubernetes yama deneyi henüz yapılmadı.
+**Durum** 22 Aralık 2026 — M1.5 tamamlandı. Geçici Kind ortamında ağ ve temizleme kontrolleri iki kez geçti. Üç Kubernetes yama senaryosunun karşılaştırması M1.6 kapsamında.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -156,16 +156,32 @@ Docker tmpfs deneyi, Kubernetes `emptyDir` testinden ayrıdır. Kubernetes senar
 
 **Kontroller** Yerel derleme, `make test`, `go test -race -count=1 ./...`, `go vet ./...`, `go mod tidy -diff`, biçim ve Bash sözdizimi kontrolleri geçti. İkinci deneyden sonra imaj kimliğiyle filtrelenen `docker container ls -a` çıktısı boştu. İmaj yerelde duruyor. Tekrar derlemeden sınamak için `bash build/demo-app/test-image.sh kube-verdict-demo:local` çalıştırılabilir.
 
+#### M1.5 — Geçici Kind ortamı (tamamlandı)
+
+`make test-sandbox` her denemede benzersiz bir isim, ayrı Docker ağı, yerel API adresi ve `.tools/` altında geçici bir kubeconfig kullanır. `kubectl` çağrıları açık context ve kubeconfig ile yapılır. Node'un Docker kimliği, ağ kimliği ve API adresi doğrulanır. [Çalıştırma rehberi](test/sandbox/README.md) ön koşulları ve kapsamı açıklar.
+
+İlk denemede Kind çoklu platform imajını içe aktarırken eksik katman hatası verdi. Ortam temizlendi. Yalnızca yerel `linux/amd64` katmanlarını arşivleyerek yapılan `kv-e9c556c6-a5a` ve `kv-7d69ef9d-52c` denemeleri geçti. Kind v0.33.0, Kubernetes v1.36.4, kubectl v1.36.8, M1.4 demo imajı ve Alpine 3.21 kullanıldı.
+
+| TCP 8080 bağlantısı | Politika öncesi | Deney namespace'inde `default-deny` sonrası |
+|---|---|---|
+| Deney Pod'u → cluster dışındaki yerel demo | Erişildi | Engellendi |
+| Kontrol Pod'u → deney Pod'u | Erişildi | Engellendi |
+| Kontrol Pod'u → cluster dışındaki yerel demo | Erişildi | Erişildi |
+
+İki namespace de `restricted` Pod Security profilini kullandı. İstemcilerde otomatik ServiceAccount token dosyası yoktu. Politika sonrasında deney Pod'unda `/healthz`, `/readyz` ve `/smoke` içeriden 200 ve `ok` döndürdü. Docker ve yerel dizin kontrolleri deney node'larının, demo container'larının, ağların ve geçici kubeconfig dosyalarının kaldırıldığını doğruladı.
+
+**Sınırlar** Ölçüm yalnızca yukarıdaki TCP yollarını kapsıyor. Host, node ve diğer protokoller için tam izolasyon kanıtı yok. Kind'ın özel Docker ağı seçeneği deneysel. M1.6 iş yüklerinden önce ağ politikası uygulanmalı. Politika öncesi bağlantı kontrollerinde yalnızca sentetik Pod'lar kullanıldı.
+
 **Kalan adımlar ve dosyalar**
 
-1. M1.5–M1.6 — Geçici Kind ortamını hazırla. Dış erişim kısıtlarını negatif testlerle doğrula ve `deploy/demo/` altındaki üç manifest ile manuel deney yap.
+1. M1.6 — Geçici Kind ortamında `deploy/demo/` altındaki üç manifest ile manuel deney yap.
 2. M1.7–M1.9 — `internal/validation/` altında karar tablosunu birim testleriyle doğrula. `cmd/runner/` ve `internal/evidence/` ile deneyleri, raporlamayı ve temizlemeyi otomatikleştir.
 3. M1.10 — `test/e2e/` ile temiz ortamda tekrarlanabilirliği kontrol et. Yöntemi ve gerçek sonuçları `docs/experiments/readonly-root-filesystem.md` içinde belgele.
 
 **Kabul kontrolleri**
 
 - [ ] Küçük Go demo servisi, container image'ı ve üç deney manifesti (baseline, A, B).
-- [ ] Yerel ve ayrı Kind test ortamı; yalnız sentetik veri ve test kaynakları, explicit kubeconfig/context, dış erişim sınırları.
+- [x] Geçici Kind ortamında yalnız sentetik test kaynakları, ayrı kubeconfig, açık context ve seçilen TCP yollarında dış erişim kontrolleri.
 - [ ] Baseline önce sağlıklı olmalı; iki aday aynı test prosedüründe değerlendirilir.
 - [ ] Hedef güvenlik ayarının kontrolü, readiness + anlamlı HTTP smoke testi, hata kayıtları, bounded timeout ve temizleme.
 - [ ] Gözlenen sonuçları ve nedenlerini JSON/Markdown biçiminde raporla; başarısız altyapı/eksik veri PASS olmasın.
@@ -211,7 +227,7 @@ Docker tmpfs deneyi, Kubernetes `emptyDir` testinden ayrıdır. Kubernetes senar
 
 ## 5. Açık kararlar
 
-- M1 deneylerinden önce ağ ve kimlik izolasyonunu nasıl uygulayacağımızı, timeout değerlerini, temizleme kontrollerini ve kanıt saklama süresini belirle.
+- M1.6 öncesinde yama deneylerinin timeout değerlerini ve kanıt saklama süresini belirle.
 - M2 öncesinde Kubebuilder ve controller-runtime sürümlerini, API group'u, CRD adını (`ValidationRun` önerisi), spec ve status sözleşmesini ve kontrol ortamının deney ortamından nasıl ayrılacağını kararlaştır.
 - AI sağlayıcısı, retry limitleri, performans threshold'ları: ilgili aşamada seçilecek.
 
@@ -226,5 +242,6 @@ Docker tmpfs deneyi, Kubernetes `emptyDir` testinden ayrıdır. Kubernetes senar
 | 2026-12-22 | M1.2 tamamlandı | Başlangıçta yazma zorunlu. Dizin kaybı, toparlanma ve eşzamanlı HTTP kontrolleri doğrulandı. |
 | 2026-12-22 | M1.3 tamamlandı | Dört otomatik test eklendi. Temizlikte değiştirilen dosyanın silinmesi hatası düzeltildi. |
 | 2026-12-22 | M1.4 tamamlandı | Yerel Docker'da salt okunur kök ile başlangıç hatası tekrarlandı. Yazılabilir tmpfs ile üç HTTP kontrolü geçti. Deney container'ları temizlendi. |
+| 2026-12-22 | M1.5 tamamlandı | İki geçici Kind cluster'ında seçili giriş ve çıkış trafiği engellendi. Kontrol hedefi çalışmaya devam etti. Deney kaynakları temizlendi. |
 
-**Sıradaki adım** M1.5 kapsamında geçici Kind ortamı için ayrı kubeconfig, açık context, ağ izolasyonu ve sahiplik kontrollü temizleme adımlarını hazırla.
+**Sıradaki adım** M1.6 kapsamında aynı imajla sağlıklı başlangıcı, salt okunur kök dosya sistemini ve sınırlı `emptyDir` ile düzeltilmiş yamayı ayrı deneylerde karşılaştır.

@@ -1,0 +1,34 @@
+# Local Kind isolation check
+
+Run from the repository root on Linux amd64 with a local Docker engine at
+`/var/run/docker.sock` and a CLI supporting `docker image save --platform`.
+Kind runs a privileged node container. Use only trusted local images and
+synthetic data.
+
+```sh
+make tools
+make image
+docker pull alpine:3.21
+docker pull kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+make test-sandbox
+```
+
+With the three images already available, run just `make test-sandbox`. It
+creates a single-node cluster on a fresh Docker bridge using Kind's experimental
+`KIND_EXPERIMENTAL_DOCKER_NETWORK` setting. It keeps the generated kubeconfig
+and image archive under `.tools/<run-name>/`. No existing cluster is needed.
+
+The test first checks connectivity between two probe Pods and to a local
+HTTP server outside the cluster. After applying `deny.yaml` to the test
+namespace, the test requires both inbound and outbound probes to fail while
+the control Pod still reaches the external server. The demo must also pass
+its in-container HTTP checks. A failed kubectl command fails the test.
+
+These checks cover the tested TCP paths on port 8080. They do not establish
+complete isolation from the host, node, or other protocols. The two synthetic
+probes run before policy enforcement to establish connectivity. Apply the
+policy before deploying any future test workload.
+
+The script removes the test endpoint, cluster, bridge and temporary directory
+on exit. If node ownership cannot be verified, it stops and reports the run
+name for inspection. Never publish the temporary kubeconfig.

@@ -18,7 +18,7 @@ KIND := .tools/bin/kind
 KUBECTL := .tools/bin/kubectl
 DEMO_IMAGE := kube-verdict-demo:local
 
-.PHONY: help tools prerequisites install-tools verify-tools versions doctor run test image test-image
+.PHONY: help tools prerequisites install-tools verify-tools versions doctor run test image test-image test-sandbox
 
 help:
 	@printf '%s\n' \
@@ -29,7 +29,8 @@ help:
 	  'make run           Start the demo on http://127.0.0.1:8080/healthz' \
 	  'make test          Run Go tests' \
 	  'make image         Build the demo with the local Docker engine' \
-	  'make test-image    Build and test three filesystem configurations'
+	  'make test-image    Build and test three filesystem configurations' \
+	  'make test-sandbox  Verify isolation in a disposable local Kind cluster'
 
 run:
 	$(GO) run ./cmd/demo-app
@@ -42,6 +43,9 @@ image:
 
 test-image: image
 	bash build/demo-app/test-image.sh $(DEMO_IMAGE)
+
+test-sandbox: verify-tools
+	bash test/sandbox/run.sh
 
 prerequisites:
 	@[[ "$$(uname -sm)" == "Linux x86_64" ]] || { echo 'Expected Linux amd64' >&2; exit 1; }
