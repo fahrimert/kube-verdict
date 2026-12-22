@@ -44,7 +44,23 @@ func withTempFile(dir string, check func(*os.File) error) (err error) {
 	}
 	// A probe succeeds only if its own file was closed and removed.
 	defer func() {
-		err = errors.Join(err, f.Close(), os.Remove(f.Name()))
+		err = errors.Join(err, removeProbeFile(f), f.Close())
 	}()
 	return check(f)
+}
+
+func removeProbeFile(f *os.File) error {
+	// Keep the original file open while checking the directory entry.
+	original, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	current, err := os.Lstat(f.Name())
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(original, current) {
+		return errors.New("temporary file replaced before cleanup")
+	}
+	return os.Remove(f.Name())
 }

@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 22 Aralık 2026 — M1.2 tamamlandı. Demo servisi yerel dosya ve HTTP kontrollerini geçti. Kubernetes yama deneyi henüz yapılmadı.
+**Durum** 22 Aralık 2026 — M1.3 tamamlandı. Demo servisinin dosya temizliği ve eşzamanlı istek testleri geçti. Kubernetes yama deneyi henüz yapılmadı.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -130,12 +130,19 @@ Derlenmiş servis üzerinde üç endpoint de 200 döndürdü. Ardından sekiz pa
 
 Canlı kontrol için `make run` sonrasında ikinci terminalde `curl -i http://127.0.0.1:8080/smoke` çalıştır. Bu kontrol yerel dosya işlemini sınar. `readOnlyRootFilesystem` ve `emptyDir` deneyleri M1.6 kapsamında.
 
+#### M1.3 — Dosya temizliği ve eşzamanlı istekler (tamamlandı)
+
+Yeni bir test, geçici dosyanın yerine aynı adla başka bir dosya konduğunda temizliğin bu dosyayı sildiğini gösterdi. `internal/demo/storage.go` artık açık dosya ile dizindeki kaydın aynı dosyaya ait olduğunu kontrol ediyor. Eşleşme yoksa silmeden hata döndürüyor. Kontrol ile silme ayrı işlemler olduğu için aradaki anda yapılabilecek bir değişikliğe karşı tam koruma sağlanmıyor.
+
+- `internal/demo/storage_test.go` işlem yarıda kesildiğinde dosyanın kapanıp silindiğini, işlem ve temizlik hatalarının birlikte bildirildiğini ve aynı ada yerleştirilen farklı dosyanın korunduğunu doğruluyor.
+- `internal/demo/server_test.go` aynı dizini kullanan sekiz paralel görevle 40 readiness ve 40 smoke isteğini doğrudan HTTP işleyicisine gönderiyor. Her istek 200 ve `ok` döndürdü. Dizinde yalnızca önceden bulunan aynı ön ekli dosya kaldı ve içeriği korundu.
+- `make test`, `go vet ./...`, `gofmt`, `go mod tidy -diff` ve derleme geçti. `go test -race -shuffle=on -count=20 -timeout=60s ./...` veri yarışı bildirmedi. `go test -cover ./internal/demo` paket için %88,6 ifade kapsamı ölçtü. Testler yerel ve izole geçici dizinlerde çalıştı.
+
 **Kalan adımlar ve dosyalar**
 
-1. M1.3 — Dosya hatalarında temizlik, eşzamanlı istekler ve başka dosyaların korunması için otomatik testleri genişlet.
-2. M1.4–M1.6 — `build/demo-app/Dockerfile` ve `deploy/demo/` altındaki üç manifest ile manuel deney yap. Dış erişim kısıtlarını negatif testlerle doğrula.
-3. M1.7–M1.9 — `internal/validation/` altında karar tablosunu birim testleriyle doğrula. `cmd/runner/` ve `internal/evidence/` ile deneyleri, raporlamayı ve temizlemeyi otomatikleştir.
-4. M1.10 — `test/e2e/` ile temiz ortamda tekrarlanabilirliği kontrol et. Yöntemi ve gerçek sonuçları `docs/experiments/readonly-root-filesystem.md` içinde belgele.
+1. M1.4–M1.6 — `build/demo-app/Dockerfile` ve `deploy/demo/` altındaki üç manifest ile manuel deney yap. Dış erişim kısıtlarını negatif testlerle doğrula.
+2. M1.7–M1.9 — `internal/validation/` altında karar tablosunu birim testleriyle doğrula. `cmd/runner/` ve `internal/evidence/` ile deneyleri, raporlamayı ve temizlemeyi otomatikleştir.
+3. M1.10 — `test/e2e/` ile temiz ortamda tekrarlanabilirliği kontrol et. Yöntemi ve gerçek sonuçları `docs/experiments/readonly-root-filesystem.md` içinde belgele.
 
 **Kabul kontrolleri**
 
@@ -199,5 +206,6 @@ Canlı kontrol için `make run` sonrasında ikinci terminalde `curl -i http://12
 | 2026-12-22 | M0.1 tamamlandı | Projeye özel araçlar kuruldu. Sürüm, bütünlük, tekrarlı kurulum ve hata kontrolleri geçti. M1 başlamadı. |
 | 2026-12-22 | M1.1 tamamlandı | Go modülü ve yerel HTTP servisi eklendi. Üç HTTP testi ve port çakışması kontrolü geçti. Rutin teknik kararları Codex alacak. |
 | 2026-12-22 | M1.2 tamamlandı | Başlangıçta yazma zorunlu. Dizin kaybı, toparlanma ve eşzamanlı HTTP kontrolleri doğrulandı. |
+| 2026-12-22 | M1.3 tamamlandı | Dört otomatik test eklendi. Temizlikte değiştirilen dosyanın silinmesi hatası düzeltildi. |
 
-**Sıradaki adım** M1.3 kapsamında demo uygulamasının hata ve temizlik testlerini genişlet.
+**Sıradaki adım** M1.4 kapsamında demo uygulamasını root yetkisi gerektirmeyen bir container imajı olarak paketle ve yerel çalışmasını doğrula.

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -53,6 +54,45 @@ func TestStartupRequiresWritableStorage(t *testing.T) {
 	}
 	if _, err := NewHandler(dir); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("expected permission error, got %v", err)
+	}
+}
+
+func TestConcurrentProbesPreserveOtherFiles(t *testing.T) {
+	dir := t.TempDir()
+	// A matching prefix alone does not establish ownership.
+	other := filepath.Join(dir, "kube-verdict-existing")
+	if err := os.WriteFile(other, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := NewHandler(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	start := make(chan struct{})
+	var workers sync.WaitGroup
+	for range 8 {
+		workers.Go(func() {
+			<-start
+			for range 5 {
+				for _, path := range []string{"/readyz", "/smoke"} {
+					response := httptest.NewRecorder()
+					handler.ServeHTTP(response, httptest.NewRequest("GET", path, nil))
+					if response.Code != http.StatusOK || response.Body.String() != "ok\n" {
+						t.Errorf("%s: status=%d body=%q", path, response.Code, response.Body.String())
+					}
+				}
+			}
+		})
+	}
+	close(start)
+	workers.Wait()
+
+	if data, err := os.ReadFile(other); err != nil || string(data) != "keep" {
+		t.Errorf("existing file was not preserved: data=%q err=%v", data, err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Errorf("expected only the existing file, got %v, err %v", entries, err)
 	}
 }
 
