@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 22 Aralık 2026 — M1.1 tamamlandı. Demo servisi yerel HTTP kontrollerini geçti. Yama deneyi henüz yapılmadı.
+**Durum** 22 Aralık 2026 — M1.2 tamamlandı. Demo servisi yerel dosya ve HTTP kontrollerini geçti. Kubernetes yama deneyi henüz yapılmadı.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -114,9 +114,25 @@ Repo kökünde `make test` otomatik kontrolleri çalıştırır. Canlı inceleme
 
 İlk üç kontrol hem `cmd/demo-app/main_test.go` içinde hem derlenen uygulamaya gerçek HTTP istekleri gönderilerek doğrulandı. Port çakışması iki yerel süreçle sınandı. `gofmt`, `go mod tidy -diff`, `go vet ./...`, `go test ./...` ve derleme başarılı. Docker veya Kubernetes kullanılmadı.
 
+#### M1.2 — Yazılabilir geçici alan ve çalışma zamanı kontrolleri (tamamlandı)
+
+Uygulama HTTP portunu açmadan önce `/tmp` altında benzersiz bir dosya oluşturur, sentetik veri yazar, dosyayı kapatır ve siler. Herhangi bir adım başarısız olursa hata kaydıyla çıkar. Her istek kendi dosyasını kullanır. Kontroller `internal/demo/server.go`, dosya işlemleri `internal/demo/storage.go` içinde.
+
+| İstek | Kontrol | Normal | Test dizini kaybolduğunda | Dizin geri geldiğinde |
+|---|---|---|---|---|
+| `GET /healthz` | HTTP sunucusu yanıt veriyor mu? | 200 | 200 | — |
+| `GET /readyz` | Geçici dosya yazılıp silinebiliyor mu? | 200 | 503 | 200 |
+| `GET /smoke` | Yazılan içerik geri okunup doğrulanıyor ve dosya siliniyor mu? | 200 | 503 | 200 |
+
+`internal/demo/server_test.go` içinde yazma izni olmayan bir test diziniyle başlangıç kontrolünün hata verdiği doğrulandı. Tablodaki dizin kaybı ve geri dönüşü de izole test dizininde sınandı. Sistemin `/tmp` izinleri değiştirilmedi.
+
+Derlenmiş servis üzerinde üç endpoint de 200 döndürdü. Ardından sekiz paralel istemciyle gönderilen toplam 40 readiness ve smoke isteğinin tamamı başarılı oldu. Yeni geçici dosya kalmadı. `make test`, `go test -race -count=1 ./...`, `go vet ./...`, `gofmt`, `go mod tidy -diff` ve derleme geçti.
+
+Canlı kontrol için `make run` sonrasında ikinci terminalde `curl -i http://127.0.0.1:8080/smoke` çalıştır. Bu kontrol yerel dosya işlemini sınar. `readOnlyRootFilesystem` ve `emptyDir` deneyleri M1.6 kapsamında.
+
 **Kalan adımlar ve dosyalar**
 
-1. M1.2–M1.3 — `cmd/demo-app/` ve `internal/demo/` altında başlangıçta dosya yazmayı zorunlu tut. Readiness ve `/smoke` üzerinden dosya yazma, okuma, doğrulama ve silmeyi test et.
+1. M1.3 — Dosya hatalarında temizlik, eşzamanlı istekler ve başka dosyaların korunması için otomatik testleri genişlet.
 2. M1.4–M1.6 — `build/demo-app/Dockerfile` ve `deploy/demo/` altındaki üç manifest ile manuel deney yap. Dış erişim kısıtlarını negatif testlerle doğrula.
 3. M1.7–M1.9 — `internal/validation/` altında karar tablosunu birim testleriyle doğrula. `cmd/runner/` ve `internal/evidence/` ile deneyleri, raporlamayı ve temizlemeyi otomatikleştir.
 4. M1.10 — `test/e2e/` ile temiz ortamda tekrarlanabilirliği kontrol et. Yöntemi ve gerçek sonuçları `docs/experiments/readonly-root-filesystem.md` içinde belgele.
@@ -182,5 +198,6 @@ Repo kökünde `make test` otomatik kontrolleri çalıştırır. Canlı inceleme
 | 2026-12-21 | M0 onaylandı | Mert teknik seçimleri, proje özelinde araç yönetimini ve her tamamlanan aşamada GitHub'a commit gönderilmesini onayladı. |
 | 2026-12-22 | M0.1 tamamlandı | Projeye özel araçlar kuruldu. Sürüm, bütünlük, tekrarlı kurulum ve hata kontrolleri geçti. M1 başlamadı. |
 | 2026-12-22 | M1.1 tamamlandı | Go modülü ve yerel HTTP servisi eklendi. Üç HTTP testi ve port çakışması kontrolü geçti. Rutin teknik kararları Codex alacak. |
+| 2026-12-22 | M1.2 tamamlandı | Başlangıçta yazma zorunlu. Dizin kaybı, toparlanma ve eşzamanlı HTTP kontrolleri doğrulandı. |
 
-**Sıradaki adım** M1.2 kapsamında demo uygulamasının başlangıçta `/tmp` dizinine yazmasını zorunlu tut ve çalışma sırasında dosya işlemlerini sınayan `/smoke` ile `/readyz` kontrollerini ekle.
+**Sıradaki adım** M1.3 kapsamında demo uygulamasının hata ve temizlik testlerini genişlet.
