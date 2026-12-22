@@ -12,18 +12,27 @@ KIND_SHA := aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
 KUBECTL_SHA := ce77dd448bc306a1dee7b5913fa805b2dd1d6039340b8032b17be1b1c0c79f4d
 
 export GOTOOLCHAIN := local
+export GOCACHE := $(CURDIR)/.tools/go-build
 GO := .tools/go/bin/go
 KIND := .tools/bin/kind
 KUBECTL := .tools/bin/kubectl
 
-.PHONY: help tools prerequisites install-tools verify-tools versions doctor
+.PHONY: help tools prerequisites install-tools verify-tools versions doctor run test
 
 help:
 	@printf '%s\n' \
 	  'make tools         Install and verify pinned tools under .tools/ (Linux amd64)' \
 	  'make verify-tools  Check local files and expected versions offline' \
 	  'make versions      Show project tool versions' \
-	  'make doctor        Check prerequisites, local tools, Docker CLI and disk space'
+	  'make doctor        Check prerequisites, local tools, Docker CLI and disk space' \
+	  'make run           Start the demo on http://127.0.0.1:8080/healthz' \
+	  'make test          Run Go tests'
+
+run:
+	$(GO) run ./cmd/demo-app
+
+test:
+	$(GO) test ./...
 
 prerequisites:
 	@[[ "$$(uname -sm)" == "Linux x86_64" ]] || { echo 'Expected Linux amd64' >&2; exit 1; }

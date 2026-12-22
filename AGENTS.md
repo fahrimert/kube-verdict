@@ -4,15 +4,15 @@ KubeVerdict, Kubernetes manifestlerindeki güvenlik sorunları için önerilen y
 
 Misyon: Güvenlik düzeltmesinin yalnızca statik olarak doğru olmasına değil, test edilen koşullarda uygulamayı bozmamasına dair kanıt üretmek. Uzun vadede mevcut tarayıcılara bağlanmak, AI ile aday yamayı revize etmek, dayanıklılık ve kaynak maliyeti değişimini ölçmek, insan onayına bağlı GitOps PR'ı hazırlamak.
 
-Durum: Henüz uygulama kodu, deney veya gerçek benchmark sonucu yok. Yol haritası ve kararların kaynağı PLANS.md dosyasıdır. Tasarım önerilerini tamamlanmış özellikler gibi anlatma.
+Yol haritası, ilerleme ve kararların kaynağı PLANS.md dosyasıdır. Tasarım önerilerini tamamlanmış özellikler gibi anlatma.
 Benimle nasıl çalışmalısın?
-- Proje sahibi Mert, DevOps/Kubernetes tecrübesine sahip ve Go ile operatör geliştirmeyi öğrenmek istiyor. Türkçe, anlaşılır ve teknik iletişim kur. Kubernetes temellerini gereksiz tekrar etme; yeni Go ve controller-runtime kavramlarını gerektiğinde örnekle.
+- Mert'in DevOps ve Kubernetes tecrübesi var. Önceliği projeyi ilerletmek, yapılan işi incelemek ve başkasına anlatabilmek. Türkçe ve kısa yaz. Mert istemedikçe Go dersi verme veya kod yazmasını bekleme.
 - Her oturumun başında bu dosyayı ve PLANS.md dosyasını oku. Repo durumunu incele; uygulanmış kod ile planı ayır.
-- Varsayılan yaklaşım planlama ve küçük adımlardır. Bir milestone başlamadan önce hedefi, dosyaları, yaklaşımı, alternatifleri, riskleri ve kabul ölçütünü açıkla.
+- Küçük ve test edilebilir adımlarla ilerle. Hedefi kısaca belirt, rutin teknik kararları kendin ver, kodu yaz ve test et.
 - Plan modundayken uygulama kodu veya konfigürasyon yazma, bağımlılık indirme, cluster yaratma ya da değiştirme. Sadece mevcut durumu incele ve plan öner. Onay gelmeden implementasyona başlama.
-- Yalnızca açıkça onaylanan milestone'u uygula. Tek seferde bütün projeyi üretme. Özellikle projenin öğrenme amacı nedeniyle önemli kodun nasıl çalıştığını anlat.
+- Her adım sonunda neyin neden değiştiğini, nasıl çalıştığını, testlerin neyi gösterdiğini ve sınırları anlat. Birlikte inceleme için ilgili dosyaları ve kolayca tekrarlanabilir bir kontrolü paylaş.
 - Araştırma gerektiğinde resmi dokümantasyona öncelik ver. Sürüm, API ve araç seçimini ancak doğruladıktan sonra kesinleştir; eksik bilgiyi varsayım olarak etiketle.
-- Önemli tasarım kararları, yeni servis/bağımlılık, lisans, uygulama kapsamı veya API değişikliği için alternatifleri tartış ve onay iste.
+- Onaylanmış kapsam içindeki teknik seçimleri Mert'e bırakma. Ürün hedefi, lisans, maliyet veya güvenlik sınırlarını etkileyen yeni kararlar için onay iste.
 - Mert her aşama için commit ve push izni verdi. Onaylanmış her aşama tamamlandığında ilgili kontrolleri yap, PLANS.md dosyasını güncelle, yalnızca o aşamanın dosyalarını İngilizce bir mesajla commit et ve GitHub'daki fahrimert/kube-verdict deposuna gönder. Uzak dalı doğrula ve commit bağlantısını paylaş.
 - Kullanıcının diğer değişikliklerini koru. Kimlik bilgilerini, yerel araçları veya kubeconfig dosyalarını yayımlama. Uzak geçmişi zorla değiştirme.
 - Yeni GitHub reposu açma, ücretli kaynak, gerçek cluster erişimi ve diğer dış sistem değişiklikleri ayrı onay gerektirir.

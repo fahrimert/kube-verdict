@@ -6,9 +6,9 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 22 Aralık 2026 — M0.1 tamamlandı. Projeye özel geliştirme araçları hazır. Uygulama kodu veya deney sonucu yok.
+**Durum** 22 Aralık 2026 — M1.1 tamamlandı. Demo servisi yerel HTTP kontrollerini geçti. Yama deneyi henüz yapılmadı.
 
-**Çalışma biçimi** Bir aşamayı planla → Mert onaylasın → uygula ve test et → sonuçları yaz → commit et ve GitHub'a gönder → dur.
+**Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
 > Don't trust the patch. Trust the evidence.
 
@@ -73,7 +73,7 @@ Kanıt taslağı:
 
 ### M0 — Plan ve ortam incelemesi (onaylandı)
 
-- [x] Proje amacı, öğrenme yöntemi ve çalışma talimatları belirlendi. Go kavramlarını ilgili geliştirme adımında öğreneceğiz.
+- [x] Proje amacı ve çalışma talimatları belirlendi.
 - [x] Yerel araçlar, RAM ve disk salt okunur olarak incelendi. Mevcut cluster'lara bağlanılmadı.
 - [x] Module yolu, araç yönetimi, lisans ve deney ortamı seçildi.
 - [x] M1 dosya düzeni, test planı, güvenlik sınırları ve kabul ölçütleri belirlendi.
@@ -99,9 +99,24 @@ Makefile araçları doğrudan `.tools/` altından çağırır. Terminalde proje 
 
 ### M1 — Yerel doğrulama çekirdeği: manuel ve otomasyona uygun demo
 
-**Planlanan adımlar ve dosyalar**
+#### M1.1 — İlk HTTP servisi (tamamlandı)
 
-1. M1.1–M1.3 — `go.mod`, `cmd/demo-app/` ve `internal/demo/` altında HTTP servisini geliştir. Başlangıçta dosya yazmayı zorunlu tut. Readiness ve `/smoke` üzerinden dosya yazma, okuma, doğrulama ve silmeyi test et.
+`cmd/demo-app/main.go` yalnızca `127.0.0.1:8080` üzerinde dinler. `GET /healthz` isteği HTTP sunucusunun yanıt verebildiğini gösterir. Dosya yazma, readiness ve yama doğrulaması henüz bu kontrolün kapsamına girmiyor.
+
+Repo kökünde `make test` otomatik kontrolleri çalıştırır. Canlı inceleme için `make run` ile servisi başlat, ikinci terminalde `curl -i http://127.0.0.1:8080/healthz` çalıştır. İlk terminalde Ctrl+C ile servisi durdur.
+
+| Yerel kontrol | Gözlenen sonuç |
+|---|---|
+| `GET /healthz` | 200 ve `ok` |
+| `GET /unknown` | 404 |
+| `POST /healthz` | 405 |
+| Aynı portta ikinci süreç | `address already in use` hatası ve çıkış kodu 1 |
+
+İlk üç kontrol hem `cmd/demo-app/main_test.go` içinde hem derlenen uygulamaya gerçek HTTP istekleri gönderilerek doğrulandı. Port çakışması iki yerel süreçle sınandı. `gofmt`, `go mod tidy -diff`, `go vet ./...`, `go test ./...` ve derleme başarılı. Docker veya Kubernetes kullanılmadı.
+
+**Kalan adımlar ve dosyalar**
+
+1. M1.2–M1.3 — `cmd/demo-app/` ve `internal/demo/` altında başlangıçta dosya yazmayı zorunlu tut. Readiness ve `/smoke` üzerinden dosya yazma, okuma, doğrulama ve silmeyi test et.
 2. M1.4–M1.6 — `build/demo-app/Dockerfile` ve `deploy/demo/` altındaki üç manifest ile manuel deney yap. Dış erişim kısıtlarını negatif testlerle doğrula.
 3. M1.7–M1.9 — `internal/validation/` altında karar tablosunu birim testleriyle doğrula. `cmd/runner/` ve `internal/evidence/` ile deneyleri, raporlamayı ve temizlemeyi otomatikleştir.
 4. M1.10 — `test/e2e/` ile temiz ortamda tekrarlanabilirliği kontrol et. Yöntemi ve gerçek sonuçları `docs/experiments/readonly-root-filesystem.md` içinde belgele.
@@ -166,5 +181,6 @@ Makefile araçları doğrudan `.tools/` altından çağırır. Terminalde proje 
 | 2026-12-21 | M0 taslak | Ad KubeVerdict; repo adı kube-verdict. İlk hedef izole runtime doğrulaması, AI daha sonra. AGENTS.md ve PLANS.md oluşturuldu. Kod/benchmark yok. |
 | 2026-12-21 | M0 onaylandı | Mert teknik seçimleri, proje özelinde araç yönetimini ve her tamamlanan aşamada GitHub'a commit gönderilmesini onayladı. |
 | 2026-12-22 | M0.1 tamamlandı | Projeye özel araçlar kuruldu. Sürüm, bütünlük, tekrarlı kurulum ve hata kontrolleri geçti. M1 başlamadı. |
+| 2026-12-22 | M1.1 tamamlandı | Go modülü ve yerel HTTP servisi eklendi. Üç HTTP testi ve port çakışması kontrolü geçti. Rutin teknik kararları Codex alacak. |
 
-**Sıradaki adım** M1.1 için Go module ve ilk HTTP servisinin kapsamını, dosyalarını ve kabul testini Mert ile netleştir. Uygulama onayını bekle.
+**Sıradaki adım** M1.2 kapsamında demo uygulamasının başlangıçta `/tmp` dizinine yazmasını zorunlu tut ve çalışma sırasında dosya işlemlerini sınayan `/smoke` ile `/readyz` kontrollerini ekle.
