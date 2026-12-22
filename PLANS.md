@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 22 Aralık 2026 — M1.5 tamamlandı. Geçici Kind ortamında ağ ve temizleme kontrolleri iki kez geçti. Üç Kubernetes yama senaryosunun karşılaştırması M1.6 kapsamında.
+**Durum** 22 Aralık 2026 — M1.6 tamamlandı. Üç Kubernetes senaryosu iki geçici Kind cluster'ında aynı sonuçları verdi. Genel karar motoru M1.7 kapsamında.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -60,7 +60,7 @@ Demo uygulaması sadece sentetik veriyle çalışır, başlatılırken `/tmp` al
 | B: salt okunur root FS + sınırlı `emptyDir` ile `/tmp` | Hedef ihlal giderilmiş | Smoke başarılı | PASS (yalnızca MVP kontrolleri) |
 | Baseline sağlıksız / ortam hatası / kanıt eksik | Belirli olmayabilir | Belirli olmayabilir | INCONCLUSIVE |
 
-Bu tablo hipotezdir, ölçüm sonucu değildir. A ve B aynı image, giriş verisi ve test prosedürü ile ayrı temiz deneylerde değerlendirilir; candidate'ın gerçekten uygulandığı doğrulanır. `emptyDir` istisnasının izin verilen güvenlik politikalarına uygunluğu ayrıca kontrol edilir. Gerçek cluster üzerinde test edilince beklenen ve gözlenen sonuçlar belgelenir.
+Bu tablo deneyin beklenen sonuçlarını gösterir. A ve B aynı imaj ve test prosedürüyle ayrı Pod'larda değerlendirildi. [M1.6 raporu](docs/experiments/readonly-root-filesystem.md) gözlemleri içerir. Sağlıksız baseline ve eksik kanıt için karar kuralları M1.7'de sınanacak.
 
 Kanıt taslağı:
 - Run ID, zaman, test ortamı kimliği, image ve manifest/patch özeti veya hash'i.
@@ -172,18 +172,31 @@ Docker tmpfs deneyi, Kubernetes `emptyDir` testinden ayrıdır. Kubernetes senar
 
 **Sınırlar** Ölçüm yalnızca yukarıdaki TCP yollarını kapsıyor. Host, node ve diğer protokoller için tam izolasyon kanıtı yok. Kind'ın özel Docker ağı seçeneği deneysel. M1.6 iş yüklerinden önce ağ politikası uygulanmalı. Politika öncesi bağlantı kontrollerinde yalnızca sentetik Pod'lar kullanıldı.
 
+#### M1.6 — Kubernetes yama karşılaştırması (tamamlandı)
+
+`make test-patches` önce M1.5 ağ kontrollerini çalıştırır. Ardından aynı kısıtlı namespace içinde her senaryo için yeni bir Deployment oluşturur. Bir sonraki senaryoya geçmeden önce önceki Deployment ve Pod'un silindiğini doğrular. `jq` ile adayların yalnızca izinli alanları değiştirdiği, canlı Pod ayarları ve çalışma zamanı imaj kimlikleri kontrol edilir.
+
+| Senaryo | Gözlem |
+|---|---|
+| Baseline | Hazır oldu. Üç HTTP kontrolü 200 ve `ok` döndürdü. |
+| A — `readOnlyRootFilesystem: true` | `/tmp` altında dosya oluşturulamadı. Uygulama 1 koduyla kapandı. HTTP kontrolleri çalıştırılamadı. |
+| B — aynı ayar ve `/tmp` için 16 MiB bellek tabanlı `emptyDir` | Hazır oldu. Üç HTTP kontrolü 200 ve `ok` döndürdü. |
+
+`kv-8b35ba93-c7c` ve `kv-9841e53c-a01` çalıştırmalarında aynı sonuçlar gözlendi. İlk çalıştırmada baseline, ikincide B için geçici bir readiness uyarısı görüldü. Her iki Pod da sonrasında hazır oldu. İkinci çalıştırmada baseline ve B yeniden başlatma sayısı sıfırdı. Deney sonrasında ilgili Docker kaynaklarının ve geçici dosyaların kaldırıldığı doğrulandı.
+
+Pod başına gözlem süresi 60 saniye, her HTTP isteği için zaman aşımı 2 saniye. Ham çıktı terminalde gösterilir. Geçici dosyalar deney sonunda silinir, özet rapor repoda tutulur. Bu test sabit üç senaryonun beklenen davranışlarını karşılaştırır. Genel karar motorunu henüz içermez.
+
 **Kalan adımlar ve dosyalar**
 
-1. M1.6 — Geçici Kind ortamında `deploy/demo/` altındaki üç manifest ile manuel deney yap.
-2. M1.7–M1.9 — `internal/validation/` altında karar tablosunu birim testleriyle doğrula. `cmd/runner/` ve `internal/evidence/` ile deneyleri, raporlamayı ve temizlemeyi otomatikleştir.
-3. M1.10 — `test/e2e/` ile temiz ortamda tekrarlanabilirliği kontrol et. Yöntemi ve gerçek sonuçları `docs/experiments/readonly-root-filesystem.md` içinde belgele.
+1. M1.7–M1.9 — `internal/validation/` altında karar tablosunu birim testleriyle doğrula. `cmd/runner/` ve `internal/evidence/` ile deneyleri, raporlamayı ve temizlemeyi otomatikleştir.
+2. M1.10 — `test/e2e/` ile temiz ortamda tekrarlanabilirliği kontrol et. Deney raporunu güncelle.
 
 **Kabul kontrolleri**
 
-- [ ] Küçük Go demo servisi, container image'ı ve üç deney manifesti (baseline, A, B).
+- [x] Küçük Go demo servisi, container image'ı ve üç deney manifesti (baseline, A, B).
 - [x] Geçici Kind ortamında yalnız sentetik test kaynakları, ayrı kubeconfig, açık context ve seçilen TCP yollarında dış erişim kontrolleri.
-- [ ] Baseline önce sağlıklı olmalı; iki aday aynı test prosedüründe değerlendirilir.
-- [ ] Hedef güvenlik ayarının kontrolü, readiness + anlamlı HTTP smoke testi, hata kayıtları, bounded timeout ve temizleme.
+- [x] Sağlıklı baseline doğrulandı ve iki aday aynı test prosedüründe değerlendirildi.
+- [x] Hedef güvenlik ayarı, readiness, HTTP smoke testi, hata kayıtları, zaman aşımı ve temizleme kontrol edildi.
 - [ ] Gözlenen sonuçları ve nedenlerini JSON/Markdown biçiminde raporla; başarısız altyapı/eksik veri PASS olmasın.
 
 **Çıkış kriteri:** Komutlar dokümante, deney tekrar edilebilir, gözlenen A=FAIL ve B=PASS (MVP kapsamı), sağlıksız baseline=INCONCLUSIVE; yalnız sahip olunan test kaynakları temizleniyor. Beklenen sonuç farklıysa gerekçesi incelenir ve raporlanır.
@@ -227,7 +240,6 @@ Docker tmpfs deneyi, Kubernetes `emptyDir` testinden ayrıdır. Kubernetes senar
 
 ## 5. Açık kararlar
 
-- M1.6 öncesinde yama deneylerinin timeout değerlerini ve kanıt saklama süresini belirle.
 - M2 öncesinde Kubebuilder ve controller-runtime sürümlerini, API group'u, CRD adını (`ValidationRun` önerisi), spec ve status sözleşmesini ve kontrol ortamının deney ortamından nasıl ayrılacağını kararlaştır.
 - AI sağlayıcısı, retry limitleri, performans threshold'ları: ilgili aşamada seçilecek.
 
@@ -243,5 +255,6 @@ Docker tmpfs deneyi, Kubernetes `emptyDir` testinden ayrıdır. Kubernetes senar
 | 2026-12-22 | M1.3 tamamlandı | Dört otomatik test eklendi. Temizlikte değiştirilen dosyanın silinmesi hatası düzeltildi. |
 | 2026-12-22 | M1.4 tamamlandı | Yerel Docker'da salt okunur kök ile başlangıç hatası tekrarlandı. Yazılabilir tmpfs ile üç HTTP kontrolü geçti. Deney container'ları temizlendi. |
 | 2026-12-22 | M1.5 tamamlandı | İki geçici Kind cluster'ında seçili giriş ve çıkış trafiği engellendi. Kontrol hedefi çalışmaya devam etti. Deney kaynakları temizlendi. |
+| 2026-12-22 | M1.6 tamamlandı | A iki kez salt okunur dosya sistemi hatasıyla kapandı. B iki kez hazır oldu ve smoke testi geçti. |
 
-**Sıradaki adım** M1.6 kapsamında aynı imajla sağlıklı başlangıcı, salt okunur kök dosya sistemini ve sınırlı `emptyDir` ile düzeltilmiş yamayı ayrı deneylerde karşılaştır.
+**Sıradaki adım** M1.7 kapsamında gözlemleri gerekçeli PASS, FAIL veya INCONCLUSIVE kararına dönüştüren bağımsız motoru geliştir.

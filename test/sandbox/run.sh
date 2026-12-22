@@ -133,3 +133,10 @@ expect "$ns" "$outside" blocked
 expect kv-control "$inside" blocked
 expect kv-control "$outside" reachable
 k -n "$ns" exec probe -c server -- /demo-app -check
+
+if [[ ${1:-} == patches ]]; then
+    # Keep the verified namespace and default-deny policy, but remove its probe.
+    k -n "$ns" delete pod probe --grace-period=3 --wait --timeout=45s
+    source test/sandbox/patches.sh
+    compare_patches
+fi

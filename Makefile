@@ -18,7 +18,7 @@ KIND := .tools/bin/kind
 KUBECTL := .tools/bin/kubectl
 DEMO_IMAGE := kube-verdict-demo:local
 
-.PHONY: help tools prerequisites install-tools verify-tools versions doctor run test image test-image test-sandbox
+.PHONY: help tools prerequisites install-tools verify-tools versions doctor run test image test-image test-sandbox test-patches
 
 help:
 	@printf '%s\n' \
@@ -30,7 +30,8 @@ help:
 	  'make test          Run Go tests' \
 	  'make image         Build the demo with the local Docker engine' \
 	  'make test-image    Build and test three filesystem configurations' \
-	  'make test-sandbox  Verify isolation in a disposable local Kind cluster'
+	  'make test-sandbox  Verify isolation in a disposable local Kind cluster' \
+	  'make test-patches  Compare three demo Deployments in a disposable Kind cluster'
 
 run:
 	$(GO) run ./cmd/demo-app
@@ -46,6 +47,10 @@ test-image: image
 
 test-sandbox: verify-tools
 	bash test/sandbox/run.sh
+
+test-patches: verify-tools
+	@command -v jq >/dev/null || { echo 'Install jq to inspect live Pods.' >&2; exit 1; }
+	bash test/sandbox/run.sh patches
 
 prerequisites:
 	@[[ "$$(uname -sm)" == "Linux x86_64" ]] || { echo 'Expected Linux amd64' >&2; exit 1; }
