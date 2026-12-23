@@ -26,6 +26,7 @@ mkdir "$DOCKER_CONFIG"
 network=
 target=
 node_id=
+worker_pid=
 
 engine() { timeout 30 docker "$@"; }
 kind() { timeout 240 .tools/bin/kind "$@"; }
@@ -40,6 +41,10 @@ nodes() {
 cleanup() {
     local status=$?
     trap - EXIT
+    if [[ -n "$worker_pid" ]]; then
+        kill -TERM "$worker_pid" 2>/dev/null || true
+        wait "$worker_pid" || true
+    fi
     if [[ -n "$target" ]]; then
         engine rm -f "$target" >/dev/null
     fi
@@ -71,10 +76,12 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 echo "Local sandbox: $name"
-engine image inspect --format '{{.Id}}' "$node_image" kube-verdict-demo:local alpine:3.21
-demo_id=$(engine image inspect --format '{{.Id}}' kube-verdict-demo:local)
-# Kind imports every platform in an archive. Only export locally present amd64 layers.
-engine image save --platform linux/amd64 -o "$dir/probes.tar" kube-verdict-demo:local alpine:3.21
+engine image inspect --format '{{.Id}}' "$node_image"
+if [[ $mode != control ]]; then
+    demo_id=$(engine image inspect --format '{{.Id}}' kube-verdict-demo:local)
+    # Kind imports every platform in an archive. Only export locally present amd64 layers.
+    engine image save --platform linux/amd64 -o "$dir/probes.tar" kube-verdict-demo:local alpine:3.21
+fi
 existing=$(nodes)
 [[ -z "$existing" ]] || exit 1
 network=$(engine network create --label "kube-verdict.run=$name" "$name")
@@ -91,6 +98,12 @@ endpoint=$(engine port "$node_id" 6443/tcp)
 [[ $(k config view --minify -o jsonpath='{.clusters[0].cluster.server}') == "https://$endpoint" ]]
 [[ $(k get nodes -o name) == "node/$node" ]]
 echo "Verified $context at $endpoint"
+
+if [[ $mode == control ]]; then
+    source test/operator/handoff.sh
+    test_handoff
+    exit 0
+fi
 
 kind load image-archive --name "$name" "$dir/probes.tar"
 for space in kv-control "$ns"; do

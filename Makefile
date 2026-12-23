@@ -18,7 +18,7 @@ KIND := .tools/bin/kind
 KUBECTL := .tools/bin/kubectl
 DEMO_IMAGE := kube-verdict-demo:local
 
-.PHONY: help tools prerequisites install-tools verify-tools versions doctor run test test-verdict image test-image test-sandbox test-patches validate runner test-e2e
+.PHONY: help tools prerequisites install-tools verify-tools versions doctor run test test-verdict image test-image test-sandbox test-patches validate runner test-e2e test-handoff
 
 help:
 	@printf '%s\n' \
@@ -34,7 +34,8 @@ help:
 	  'make test-sandbox  Verify isolation in a disposable local Kind cluster' \
 	  'make validate      Evaluate live demo patches in a disposable Kind cluster' \
 	  'make test-patches  Check that the demo reproduces A=FAIL and B=PASS' \
-	  'make test-e2e      Compare two fresh Kind runs and test an unhealthy baseline'
+	  'make test-e2e      Compare two fresh Kind runs and test an unhealthy baseline' \
+	  'make test-handoff  Test request replay with separate control and experiment clusters'
 
 run:
 	$(GO) run ./cmd/demo-app
@@ -63,6 +64,9 @@ validate test-patches: runner
 
 test-e2e: runner
 	bash test/e2e/run.sh
+
+test-handoff: runner
+	timeout 1200 bash test/sandbox/run.sh control
 
 prerequisites:
 	@[[ "$$(uname -sm)" == "Linux x86_64" ]] || { echo 'Expected Linux amd64' >&2; exit 1; }
