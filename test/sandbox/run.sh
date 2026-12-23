@@ -106,7 +106,7 @@ for space in kv-control "$ns"; do
 done
 
 # The external endpoint is synthetic and stays on this run's Docker bridge.
-target=$(engine create --network "$name" --pull=never --cap-drop=ALL --security-opt=no-new-privileges \
+target=$(engine create --label "kube-verdict.run=$name" --network "$name" --pull=never --cap-drop=ALL --security-opt=no-new-privileges \
     --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777 "$demo_id")
 engine start "$target" >/dev/null
 outside=$(engine inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$target")

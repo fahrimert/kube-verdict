@@ -18,7 +18,7 @@ KIND := .tools/bin/kind
 KUBECTL := .tools/bin/kubectl
 DEMO_IMAGE := kube-verdict-demo:local
 
-.PHONY: help tools prerequisites install-tools verify-tools versions doctor run test test-verdict image test-image test-sandbox test-patches validate
+.PHONY: help tools prerequisites install-tools verify-tools versions doctor run test test-verdict image test-image test-sandbox test-patches validate runner test-e2e
 
 help:
 	@printf '%s\n' \
@@ -33,7 +33,8 @@ help:
 	  'make test-image    Build and test three filesystem configurations' \
 	  'make test-sandbox  Verify isolation in a disposable local Kind cluster' \
 	  'make validate      Evaluate live demo patches in a disposable Kind cluster' \
-	  'make test-patches  Check that the demo reproduces A=FAIL and B=PASS'
+	  'make test-patches  Check that the demo reproduces A=FAIL and B=PASS' \
+	  'make test-e2e      Compare two fresh Kind runs and test an unhealthy baseline'
 
 run:
 	$(GO) run ./cmd/demo-app
@@ -53,10 +54,15 @@ test-image: image
 test-sandbox: verify-tools
 	bash test/sandbox/run.sh
 
-validate test-patches: verify-tools
+runner: verify-tools
 	@command -v jq >/dev/null || { echo 'Install jq to inspect live Pods.' >&2; exit 1; }
 	$(GO) build -o .tools/bin/runner ./cmd/runner
-	.tools/bin/runner $(if $(filter test-patches,$@),-expect-demo)
+
+validate test-patches: runner
+	@.tools/bin/runner $(if $(filter test-patches,$@),-expect-demo)
+
+test-e2e: runner
+	bash test/e2e/run.sh
 
 prerequisites:
 	@[[ "$$(uname -sm)" == "Linux x86_64" ]] || { echo 'Expected Linux amd64' >&2; exit 1; }

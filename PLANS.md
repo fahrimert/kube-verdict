@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 23 Aralık 2026 — M1.9 tamamlandı. Yerel çalıştırıcı her deneyi JSON ve Markdown biçiminde kaydediyor. Sırada M1.10 tekrarlanabilirlik kontrolü var.
+**Durum** 23 Aralık 2026 — M1 tamamlandı. Yerel doğrulama akışı üç ayrı Kind ortamında uçtan uca sınandı. M2 operatör tasarımı henüz başlamadı.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -97,7 +97,7 @@ Makefile araçları doğrudan `.tools/` altından çağırır. Terminalde proje 
 
 **Kapsam** Docker daemon ve cluster bağlantısı test edilmedi. [Kind v0.33.0 sürüm kaydındaki](https://github.com/kubernetes-sigs/kind/releases/tag/v0.33.0) deney imajı `kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed` olarak planlandı. İmaj indirilmedi. M1.5 öncesinde disk alanı ve ağ izolasyonu tekrar değerlendirilecek.
 
-### M1 — Yerel doğrulama çekirdeği: manuel ve otomasyona uygun demo
+### M1 — Yerel doğrulama çekirdeği (tamamlandı)
 
 #### M1.1 — İlk HTTP servisi (tamamlandı)
 
@@ -224,9 +224,19 @@ Pod başına gözlem süresi 60 saniye, her HTTP isteği için zaman aşımı 2 
 
 **Sınır** Raporlar çalıştırıcı deneyden geri döndüğünde yazılır. Süreç zorla durdurulursa veya diske yazılamazsa rapor oluşmayabilir. Dayanıklılık ve maliyet ölçülmedi.
 
-**Kalan adım**
+#### M1.10 — Uçtan uca tekrarlanabilirlik (tamamlandı)
 
-M1.10 — `test/e2e/` ile temiz ortamda tekrarlanabilirliği kontrol et. Deney raporunu güncelle.
+`make test-e2e` [üç ayrı Kind deneyi](test/e2e/run.sh) çalıştırır. İlk iki deneyin [karşılaştırması](test/e2e/compare.jq) hem beklenen sonuçları hem de kimlik ve zamanlar dışındaki JSON alanlarının eşitliğini kontrol eder. Üçüncü deney geçici manifest kopyalarında geçersiz bir dinleme adresi kullanır. Depodaki manifestler değişmez.
+
+| Deney | Başlangıç | A | B | Temizlik |
+|---|---|---|---|---|
+| `kv-808ba94ad4c5` | Sağlıklı | FAIL | PASS | VERIFIED |
+| `kv-51d8dd4963fd` | Sağlıklı | FAIL | PASS | VERIFIED |
+| `kv-616ec816e6df` | Açılışta çıkış kodu 1 | INCONCLUSIVE | INCONCLUSIVE | VERIFIED |
+
+İlk iki deneyde imaj ve manifest özetleri, ölçümler ve karar gerekçeleri eşleşti. Üçüncü deneyde çalıştırıcı iki adayı da atlayıp 1 koduyla çıktı. Uçtan uca test bu durumu doğruladı ve başarıyla tamamlandı. Üç deneyde de Markdown tablosu JSON ile uyumluydu. Test, Docker etiketleri üzerinden node, hedef container ve ağın kaldırıldığını, ayrıca geçici çalışma dizininin silindiğini kontrol etti.
+
+Yerel Go testleri, yarış denetimi, `go vet`, `go mod tidy -diff`, derleme, biçim ve Bash sözdizimi kontrolleri geçti. Bellekte değiştirilen yedi rapor çiftindeki tutarsızlıkları veya hatalı beklentileri karşılaştırma reddetti. [Deney kaydı](docs/experiments/readonly-root-filesystem.md#end-to-end-observations-on-2026-12-23) kapsamı açıklar. Tek Linux amd64 makinede mevcut imajlar kullanıldı. Farklı makineler veya Kubernetes sürümleri sınanmadı.
 
 **Kabul kontrolleri**
 
@@ -235,6 +245,7 @@ M1.10 — `test/e2e/` ile temiz ortamda tekrarlanabilirliği kontrol et. Deney r
 - [x] Sağlıklı baseline doğrulandı ve iki aday aynı test prosedüründe değerlendirildi.
 - [x] Hedef güvenlik ayarı, readiness, HTTP smoke testi, hata kayıtları, zaman aşımı ve temizleme kontrol edildi.
 - [x] Gözlenen sonuçlar ve nedenleri JSON ve Markdown biçiminde raporlandı. Altyapı hatası ve eksik ölçüm durumları sınandı.
+- [x] İki temiz ortamda sonuçların tekrarlandığı ve sağlıksız başlangıçta iki adayın da atlandığı canlı testle doğrulandı.
 
 **Çıkış kriteri:** Komutlar dokümante, deney tekrar edilebilir, gözlenen A=FAIL ve B=PASS (MVP kapsamı), sağlıksız baseline=INCONCLUSIVE; yalnız sahip olunan test kaynakları temizleniyor. Beklenen sonuç farklıysa gerekçesi incelenir ve raporlanır.
 
@@ -296,5 +307,6 @@ M1.10 — `test/e2e/` ile temiz ortamda tekrarlanabilirliği kontrol et. Deney r
 | 2026-12-22 | M1.7 tamamlandı | Bağımsız karar motoru 23 senaryoda ve 125 kontrol birleşiminde sınandı. M1.6 örnekleri A için FAIL, B için PASS verdi. |
 | 2026-12-22 | M1.8 tamamlandı | Go çalıştırıcısı iki geçici Kind ortamında gözlemleri toplayıp otomatik karar üretti. Her iki ortamın temizliği doğrulandı. |
 | 2026-12-23 | M1.9 tamamlandı | İki yerel Kind deneyinde kararlar ve temizlik durumu JSON ve Markdown dosyalarına kaydedildi. İki denemede de A için FAIL, B için PASS ve temizlik için VERIFIED görüldü. |
+| 2026-12-23 | M1.10 ve M1 tamamlandı | `make test-e2e` iki karşılaştırmayı, sağlıksız başlangıç senaryosunu ve üç ortamın temizliğini doğruladı. |
 
-**Sıradaki adım** M1.10 kapsamında temiz ortamda deneyin tekrarlanabilirliğini otomatik kontrol et.
+**Sıradaki adım** M2 tasarımında operatörün deney talebini nasıl alacağını, yerel çalıştırıcıyla görev paylaşımını ve sonuçların Kubernetes'e nasıl yansıyacağını belirle.

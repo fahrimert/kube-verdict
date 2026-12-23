@@ -38,9 +38,9 @@ measurements yield `INCONCLUSIVE`.
 |---|---|
 | `make validate` | Both candidates received a conclusive decision. A rejected candidate can produce `FAIL` in a successful run. |
 | `make test-patches` | The live run also reproduced the documented decisions, A = `FAIL` and B = `PASS`. |
+| `make test-e2e` | Two independent runs agreed on the expected results, an unhealthy baseline stopped a third run and all three sandboxes were removed. |
 
-Both commands create their own sandbox. Use `make test-verdict` to exercise
-only the decision rules offline.
+Use `make test-verdict` to exercise only the decision rules offline.
 
 The observation window is 60 seconds per Pod, with a five-second timeout per
 poll. The demo checks each endpoint from inside the container with a two-second
@@ -49,9 +49,31 @@ time for cleanup. The terminal shows the experiment steps and decisions.
 The temporary kubeconfig, Pod snapshots, startup logs and image archive are
 removed during teardown.
 
+## Repeat the experiment
+
+Run `make test-e2e` with the same local images and tools. The [test script](../../test/e2e/run.sh)
+starts three single-node Kind clusters in sequence. Each run gets a fresh
+Docker bridge, kubeconfig and report directory on the same host.
+
+1. Establish a healthy baseline and test both candidates.
+2. Repeat in a new cluster. The [comparison](../../test/e2e/compare.jq) checks
+   the expected outcomes and requires the JSON records to match except for
+   run IDs and timestamps. This includes all three Deployment digests,
+   the runtime image digest, the startup failure and the verdict reasons.
+3. Give temporary copies of all three Deployments an invalid listen address.
+   The healthy isolation probes still run first. The baseline must then exit
+   with code 1 before serving HTTP. The runner must skip both patches, report
+   two `INCONCLUSIVE` decisions and return a nonzero exit status. The test
+   checks this specific failure before accepting the run.
+
+For every run the script checks the Markdown table against the JSON, requires
+verified cleanup and queries Docker for the run's node, probe target and
+network. It also checks that the temporary sandbox directory is gone.
+The test stops on failure. Previous reports stay in place.
+
 ## Read the evidence
 
-Both live commands print the path to `reports/<run-id>/report.md` and
+Live commands print the path to `reports/<run-id>/report.md` and
 `reports/<run-id>/evidence.json`. Open the Markdown file to compare the
 configurations and decisions. The JSON contains the same results for tools.
 For example, from the repository root, list each run and its decisions with
@@ -73,6 +95,29 @@ confirmation for the run means `UNVERIFIED` and both decisions become
 `INCONCLUSIVE`. Inspect the named sandbox before taking any cleanup action.
 The runner publishes both files together after the sandbox exits. A forced
 stop of the runner or a storage error can prevent publication.
+
+## End-to-end observations on 2026-12-23
+
+The first two runs of `make test-e2e`, `kv-808ba94ad4c5` and
+`kv-51d8dd4963fd`, produced the same evidence after excluding timestamps
+and run IDs. In both runs the baseline served all three requests, A exited
+with code 1 on a read-only `/tmp` and B served all three requests. A and B
+both met the filesystem policy. Only B passed the runtime checks.
+
+An early readiness warning appeared for B in the first cluster. B reached
+Ready without restarting and returned the required HTTP responses in both
+clusters. The comparison covers the recorded checks and decisions. Transient
+Pod events and the number of restarts before a startup failure can vary.
+
+In `kv-616ec816e6df` the baseline with the invalid listen address exited
+with code 1. Its startup error category was `UNKNOWN`. The runner skipped
+both candidates and reported `INCONCLUSIVE` for each. It returned exit
+code 1 as required. The end-to-end test returned 0 after verifying the
+reports and cleanup for all three runs.
+
+These observations cover one Linux amd64 host, Kind v0.33.0, Kubernetes
+v1.36.4 and the local images listed below. The test reused those images.
+It did not measure performance, resilience or cost.
 
 ## Observations on 2026-12-22
 
