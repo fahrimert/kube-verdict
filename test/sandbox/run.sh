@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 # Run from the repository root via make test-sandbox or the Go runner.
 set -euo pipefail
-if [[ ${1:-} == patches ]]; then
+mode=${1:-}
+if [[ $mode == patches ]]; then
     # Reserve the original stdout for JSON observations. Keep logs separate.
     exec 3>&1 1>&2
+    name=${2:-}
+    [[ $name =~ ^kv-[0-9a-f]{12}$ ]] || exit 1
+else
+    name=kv-$(cut -c1-12 /proc/sys/kernel/random/uuid)
 fi
 umask 077
 export LC_ALL=C
 unset DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
 export DOCKER_HOST=unix:///var/run/docker.sock KIND_EXPERIMENTAL_PROVIDER=docker
 node_image=kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
-name=kv-$(cut -c1-12 /proc/sys/kernel/random/uuid)
 node=$name-control-plane
 context=kind-$name
 ns=kube-verdict-test
@@ -55,6 +59,9 @@ cleanup() {
     fi
     rm -rf -- "$dir"
     echo "Cleaned up $name"
+    if [[ $mode == patches ]]; then
+        printf '{"cleaned":"%s"}\n' "$name" >&3
+    fi
     if [[ "$status" == 0 ]]; then
         echo "Sandbox checks passed for $name"
     fi
@@ -138,7 +145,7 @@ expect kv-control "$inside" blocked
 expect kv-control "$outside" reachable
 k -n "$ns" exec probe -c server -- /demo-app -check
 
-if [[ ${1:-} == patches ]]; then
+if [[ $mode == patches ]]; then
     # Keep the verified namespace and default-deny policy, but remove its probe.
     k -n "$ns" delete pod probe --grace-period=3 --wait --timeout=45s
     source test/sandbox/patches.sh

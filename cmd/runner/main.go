@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"flag"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/fahrimert/kube-verdict/internal/evidence"
 	"github.com/fahrimert/kube-verdict/internal/validation"
 )
 
@@ -27,30 +29,36 @@ func main() {
 func run(expectDemo bool, out io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, evidence.RunTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "bash", "test/sandbox/run.sh", "patches")
+	var id [6]byte
+	rand.Read(id[:])
+	report := evidence.New(fmt.Sprintf("kv-%x", id), time.Now())
+	cmd := exec.CommandContext(ctx, "bash", "test/sandbox/run.sh", "patches", report.RunID)
 	// Let the sandbox's EXIT trap clean up the cluster on cancellation.
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 5 * time.Minute
 	cmd.Stderr = os.Stderr
-	data, err := cmd.Output()
+	data, sandboxErr := cmd.Output()
+	report.Finished = time.Now().UTC()
+	evaluateRun(&report, data, sandboxErr)
+	dir, err := report.Save()
 	if err != nil {
-		return fmt.Errorf("INCONCLUSIVE: sandbox, measurement or cleanup failed: %w", err)
+		return fmt.Errorf("INCONCLUSIVE: cannot save report for %s: %w", report.RunID, err)
 	}
-	// Publish decisions only after the sandbox has exited successfully.
-	results, err := evaluateRun(data)
-	if err != nil {
-		return fmt.Errorf("INCONCLUSIVE: %w", err)
+	fmt.Fprintf(out, "Evidence: %s/report.md and %s/evidence.json\n", dir, dir)
+	if report.Failure != "" {
+		return fmt.Errorf("INCONCLUSIVE: %s", report.Failure)
 	}
+	results := report.Scenarios[1:]
 	for _, r := range results {
-		fmt.Fprintf(out, "%s: %s — %s\n", r.scenario, r.decision.Verdict, r.decision.Reason)
+		fmt.Fprintf(out, "%s: %s — %s\n", r.Name, r.Verdict, r.Reason)
 	}
-	if results[0].decision.Verdict == validation.Inconclusive || results[1].decision.Verdict == validation.Inconclusive {
+	if results[0].Verdict == validation.Inconclusive || results[1].Verdict == validation.Inconclusive {
 		return fmt.Errorf("incomplete comparison")
 	}
-	if expectDemo && (results[0].decision.Verdict != validation.Fail || results[1].decision.Verdict != validation.Pass) {
+	if expectDemo && (results[0].Verdict != validation.Fail || results[1].Verdict != validation.Pass) {
 		return fmt.Errorf("unexpected demo outcomes")
 	}
 	return nil

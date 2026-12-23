@@ -37,3 +37,6 @@ For the [read-only filesystem experiment](../../docs/experiments/readonly-root-f
 run `make validate` with `jq` installed. This runs the isolation checks first,
 then compares the three demo Deployments and prints verdicts after teardown.
 Use `make test-patches` to also assert the documented outcomes.
+Both commands save the local results under `reports/<run-id>/`. See
+[Read the evidence](../../docs/experiments/readonly-root-filesystem.md#read-the-evidence)
+for the cleanup status and how to inspect incomplete runs.

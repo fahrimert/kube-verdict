@@ -49,6 +49,31 @@ time for cleanup. The terminal shows the experiment steps and decisions.
 The temporary kubeconfig, Pod snapshots, startup logs and image archive are
 removed during teardown.
 
+## Read the evidence
+
+Both live commands print the path to `reports/<run-id>/report.md` and
+`reports/<run-id>/evidence.json`. Open the Markdown file to compare the
+configurations and decisions. The JSON contains the same results for tools.
+For example, from the repository root, list each run and its decisions with
+
+```sh
+jq -r '[.run_id, .cleanup, (.scenarios[] | select(.verdict) | .verdict)] | @tsv' reports/*/evidence.json
+```
+
+The run ID doubles as the local Kind cluster name. Manifest digests cover
+the Deployment JSON passed to kubectl. Image digests come from Pod status.
+The runner records recognized startup failures as categories and omits raw
+logs, command output and kubeconfig data. Generated files stay local and
+are ignored by Git.
+
+A failed experiment can still have `VERIFIED` cleanup. The runner keeps
+observations collected before the failure, marks missing data as `UNKNOWN`
+and uses `NOT_RUN` for deliberately skipped checks. Missing cleanup
+confirmation for the run means `UNVERIFIED` and both decisions become
+`INCONCLUSIVE`. Inspect the named sandbox before taking any cleanup action.
+The runner publishes both files together after the sandbox exits. A forced
+stop of the runner or a storage error can prevent publication.
+
 ## Observations on 2026-12-22
 
 Runs `kv-8b35ba93-c7c` and `kv-9841e53c-a01` reproduced the table on

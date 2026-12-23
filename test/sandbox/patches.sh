@@ -39,12 +39,13 @@ check_live_pod() {
 }
 
 compare_patches() {
-    local scenario deadline pod uid image_id ready restarts exit_code checks check_status
+    local scenario deadline pod uid image_id ready restarts exit_code checks check_status manifest
     local snapshot="$dir/pod.json"
     local check_ok=$'/healthz 200 ok\n/readyz 200 ok\n/smoke 200 ok'
     check_manifests
     for scenario in baseline candidate-a candidate-b; do
         echo "=== $scenario ==="
+        manifest=$(sha256sum < "$dir/$scenario.json")
         k -n "$ns" create -f "$dir/$scenario.json"
         # Observe the same two outcomes for every case: ready or terminated.
         deadline=$((SECONDS + 60))
@@ -93,10 +94,10 @@ compare_patches() {
                 and any(.status.conditions[]?; .type == "Ready" and .status == "True")
             ' >/dev/null || { echo "$scenario: unstable Pod" >&2; return 1; }
         fi
-        jq -c --arg scenario "$scenario" --argjson ready "$ready" \
+        jq -c --arg scenario "$scenario" --argjson ready "$ready" --arg manifest "sha256:${manifest%% *}" \
             --argjson exitCode "${exit_code:-null}" --rawfile logs "$dir/startup.log" \
             --argjson checkStatus "$check_status" --arg checks "$checks" '
-            {scenario: $scenario, uid: .metadata.uid, image: .status.containerStatuses[0].imageID,
+            {scenario: $scenario, manifest: $manifest, uid: .metadata.uid, image: .status.containerStatuses[0].imageID,
              readOnly: .spec.containers[0].securityContext.readOnlyRootFilesystem,
              ready: $ready, exitCode: $exitCode, logs: $logs, checkStatus: $checkStatus, checks: $checks}
         ' "$snapshot" >&3

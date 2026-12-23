@@ -1,0 +1,164 @@
+// Package evidence publishes local demo results without retaining raw sandbox data.
+package evidence
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/fahrimert/kube-verdict/internal/validation"
+)
+
+const (
+	RunTimeout = 10 * time.Minute
+	Verified   = "VERIFIED"
+	Unverified = "UNVERIFIED"
+	Unknown    = "UNKNOWN"
+)
+
+var (
+	runID  = regexp.MustCompile(`^kv-[a-f0-9]{12}$`)
+	digest = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+)
+
+type Report struct {
+	RunID      string           `json:"run_id"` // Also the name of the local Kind cluster.
+	Started    time.Time        `json:"started_at"`
+	Finished   time.Time        `json:"finished_at"`
+	Cleanup    string           `json:"cleanup"`
+	Failure    string           `json:"run_error,omitempty"`
+	Scenarios  [3]Scenario      `json:"scenarios"`
+	Checks     string           `json:"criteria"`
+	Resilience validation.Check `json:"resilience"`
+	Cost       validation.Check `json:"cost"`
+}
+
+type Scenario struct {
+	Name          string             `json:"name"`
+	Configuration string             `json:"configuration"`
+	Manifest      string             `json:"manifest_digest"`
+	Image         string             `json:"image_digest"`
+	Policy        validation.Check   `json:"policy"`
+	Readiness     validation.Check   `json:"readiness"`
+	HTTP          validation.Check   `json:"http_smoke"`
+	Exit          *int               `json:"startup_exit_code,omitempty"`
+	StartupError  string             `json:"startup_error,omitempty"`
+	Verdict       validation.Verdict `json:"verdict,omitempty"`
+	Reason        string             `json:"reason,omitempty"`
+}
+
+func New(id string, started time.Time) Report {
+	return Report{
+		RunID: id, Started: started.UTC(), Cleanup: Unverified,
+		Resilience: validation.NotRun, Cost: validation.NotRun,
+		Checks: fmt.Sprintf("Candidates must meet the readOnlyRootFilesystem policy, use only permitted mounts, reach Pod Ready and return HTTP 200 with body 'ok' from /healthz, /readyz and /smoke. "+
+			"The Pod observation window is 60s. Timeouts are 5s per poll, 2s per HTTP request and %s for the runner.", RunTimeout),
+	}
+}
+
+func safeDigest(value string) string {
+	if !digest.MatchString(value) {
+		return Unknown
+	}
+	return value
+}
+
+func check(c validation.Check) validation.Check {
+	if c == "" {
+		return Unknown
+	}
+	return c
+}
+
+// Keep only normalized checks and a recognized failure category. Never pass
+// raw Pod logs, image references or command errors to the report writers.
+func Observed(name, manifest string, o validation.Observation) Scenario {
+	s := Scenario{
+		Name: name, Manifest: safeDigest(manifest), Image: safeDigest(o.ImageDigest),
+		Configuration: Unknown,
+		Policy:        check(o.Policy), Readiness: check(o.Readiness), HTTP: check(o.Smoke),
+		Exit: o.StartupExitCode,
+	}
+	// The sandbox checks the exact mounts and root setting before emitting
+	// each observation. Do not describe a planned case as observed.
+	switch {
+	case name == "baseline" && o.Policy == validation.Failed:
+		s.Configuration = "Writable root filesystem, no added volume"
+	case name == "candidate-a" && o.Policy == validation.Passed:
+		s.Configuration = "Read-only root filesystem, no added volume"
+	case name == "candidate-b" && o.Policy == validation.Passed:
+		s.Configuration = "Read-only root filesystem with a writable 16 MiB memory-backed emptyDir at /tmp"
+	}
+	if o.ReadOnlyTempError {
+		s.StartupError = "Read-only filesystem while creating a file in /tmp"
+	} else if s.Exit != nil {
+		s.StartupError = Unknown
+	}
+	return s
+}
+
+func (r Report) markdown() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# KubeVerdict · local Kind run `%s`\n\n", r.RunID)
+	fmt.Fprintf(&b, "%s to %s · Cleanup **%s**\n\n", r.Started.Format(time.RFC3339Nano), r.Finished.Format(time.RFC3339Nano), r.Cleanup)
+	if r.Failure != "" {
+		fmt.Fprintf(&b, "**Run error** — %s\n\n", r.Failure)
+	}
+	b.WriteString("| Scenario | Policy | Ready | HTTP smoke | Verdict |\n|---|---|---|---|---|\n")
+	for _, s := range r.Scenarios {
+		v := string(s.Verdict)
+		if v == "" {
+			v = "Reference"
+		}
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | **%s** |\n", s.Name, s.Policy, s.Readiness, s.HTTP, v)
+	}
+	b.WriteString("\nThe baseline should violate the policy while remaining healthy. UNKNOWN means evidence was missing or unreliable. NOT_RUN means a check was skipped.\n")
+	for _, s := range r.Scenarios {
+		fmt.Fprintf(&b, "\n## %s\n\n%s\n\n", s.Name, s.Configuration)
+		if s.Reason != "" {
+			fmt.Fprintf(&b, "%s\n\n", s.Reason)
+		}
+		if s.Exit != nil {
+			fmt.Fprintf(&b, "- Startup exit %d — %s\n", *s.Exit, s.StartupError)
+		}
+		fmt.Fprintf(&b, "- Deployment JSON `%s`\n- Runtime image `%s`\n", s.Manifest, s.Image)
+	}
+	fmt.Fprintf(&b, "\n## Scope\n\n%s\n\nResults apply only to this experiment. Resilience **%s** · Cost **%s**\n", r.Checks, r.Resilience, r.Cost)
+	return b.String()
+}
+
+// Publish both formats together, once the complete run has been recorded.
+func (r Report) Save() (string, error) {
+	if !runID.MatchString(r.RunID) {
+		return "", errors.New("invalid run ID")
+	}
+	data, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	const root = "reports"
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp(root, ".pending-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	if err := os.WriteFile(filepath.Join(dir, "evidence.json"), append(data, '\n'), 0600); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "report.md"), []byte(r.markdown()), 0600); err != nil {
+		return "", err
+	}
+	dest := filepath.Join(root, r.RunID)
+	if err := os.Rename(dir, dest); err != nil {
+		return "", err
+	}
+	return dest, nil
+}

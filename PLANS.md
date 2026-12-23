@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 22 Aralık 2026 — M1.8 tamamlandı. Yerel Go çalıştırıcısı iki canlı Kubernetes deneyinde A için FAIL, B için PASS üretti. Kalıcı kanıt raporları M1.9 kapsamında.
+**Durum** 23 Aralık 2026 — M1.9 tamamlandı. Yerel çalıştırıcı her deneyi JSON ve Markdown biçiminde kaydediyor. Sırada M1.10 tekrarlanabilirlik kontrolü var.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -62,7 +62,7 @@ Demo uygulaması sadece sentetik veriyle çalışır, başlatılırken `/tmp` al
 
 Bu tablo deneyin beklenen sonuçlarını gösterir. A ve B aynı imaj ve test prosedürüyle ayrı Pod'larda değerlendirildi. [M1.6 raporu](docs/experiments/readonly-root-filesystem.md) gözlemleri içerir. Sağlıksız baseline ve eksik kanıt için karar kuralları M1.7'de yerel testlerle sınandı.
 
-Kanıt taslağı:
+M1.9 kanıt raporunun kapsamı
 - Run ID, zaman, test ortamı kimliği, image ve manifest/patch özeti veya hash'i.
 - Baseline ve adayın hedef politika, readiness ve HTTP smoke kontrol sonuçları.
 - Hata kayıtları güvenli biçimde, hassas değerler çıkarılarak; eşikler ve timeout.
@@ -213,10 +213,20 @@ Pod başına gözlem süresi 60 saniye, her HTTP isteği için zaman aşımı 2 
 
 **Sınır** Hata tanıma şu an demo uygulamasının bilinen başlangıç ve HTTP hata biçimlerine bağlı. Tanınmayan bir hata yama aleyhinde kanıt sayılmaz. Ölçümler bellekte işlenir, henüz kalıcı rapor yazılmaz.
 
-**Kalan adımlar ve dosyalar**
+#### M1.9 — Kalıcı deney raporları (tamamlandı)
 
-1. M1.9 — `internal/evidence/` ile raporlamayı ve temizleme sonucunun kaydını otomatikleştir.
-2. M1.10 — `test/e2e/` ile temiz ortamda tekrarlanabilirliği kontrol et. Deney raporunu güncelle.
+`make validate` ve `make test-patches` sonucunda [rapor paketi](internal/evidence/report.go) aynı veriden iki dosya oluşturur. `reports/<run-id>/report.md` insanlar için karşılaştırma tablosunu ve gerekçeleri, `evidence.json` otomasyon için ölçümleri içerir. Run ID geçici Kind ortamının adıdır. Raporlar yerelde ve Git dışında tutulur. [İnceleme rehberi](docs/experiments/readonly-root-filesystem.md#read-the-evidence) raporların nasıl okunacağını gösterir.
+
+- Her senaryoda doğrulanan yapılandırma, kubectl'e verilen Deployment JSON'unun ve çalışan imajın SHA-256 değerleri, politika, readiness ve HTTP sonucu kayıt altına alınır. Tanınan başlangıç hatası ve çıkış kodu saklanır. Ham loglar, komut çıktıları ve kubeconfig rapora girmez.
+- Çalıştırıcı, betiğin aynı deney kimliği için temizlik bildirimi vermesini bekler. Temizlik doğrulanamazsa iki karar da `INCONCLUSIVE` olur. Önceden alınan geçerli ölçümler korunur. Eksik ölçüm `UNKNOWN`, bilerek atlanan kontrol `NOT_RUN` olarak görünür.
+- `make validate` ile `kv-0f9fbdaead60`, `make test-patches` ile `kv-e9288696182a` çalıştırıldı. İkisinde de başlangıç sağlıklıydı. A politika kontrolünü geçti ancak salt okunur `/tmp` yüzünden 1 koduyla kapandı. B üç HTTP kontrolünü geçti. Her iki JSON kaydında ve Markdown raporunda A için FAIL, B için PASS ve temizlik için VERIFIED görüldü. Docker'da deney node'u, demo container'ı veya ağ kalmadı. Geçici dizinler silindi.
+- Yerel testlerde eksik ya da başka bir ortama ait temizlik bildirimi, sağlıksız başlangıç, yarım ölçüm, rapor yazma hatası ve ham çıktının saklanmaması sınandı. `make test`, yarış denetimi, `go vet`, `go mod tidy -diff`, derleme, biçim ve Bash sözdizimi kontrolleri geçti.
+
+**Sınır** Raporlar çalıştırıcı deneyden geri döndüğünde yazılır. Süreç zorla durdurulursa veya diske yazılamazsa rapor oluşmayabilir. Dayanıklılık ve maliyet ölçülmedi.
+
+**Kalan adım**
+
+M1.10 — `test/e2e/` ile temiz ortamda tekrarlanabilirliği kontrol et. Deney raporunu güncelle.
 
 **Kabul kontrolleri**
 
@@ -224,7 +234,7 @@ Pod başına gözlem süresi 60 saniye, her HTTP isteği için zaman aşımı 2 
 - [x] Geçici Kind ortamında yalnız sentetik test kaynakları, ayrı kubeconfig, açık context ve seçilen TCP yollarında dış erişim kontrolleri.
 - [x] Sağlıklı baseline doğrulandı ve iki aday aynı test prosedüründe değerlendirildi.
 - [x] Hedef güvenlik ayarı, readiness, HTTP smoke testi, hata kayıtları, zaman aşımı ve temizleme kontrol edildi.
-- [ ] Gözlenen sonuçları ve nedenlerini JSON/Markdown biçiminde raporla; başarısız altyapı/eksik veri PASS olmasın.
+- [x] Gözlenen sonuçlar ve nedenleri JSON ve Markdown biçiminde raporlandı. Altyapı hatası ve eksik ölçüm durumları sınandı.
 
 **Çıkış kriteri:** Komutlar dokümante, deney tekrar edilebilir, gözlenen A=FAIL ve B=PASS (MVP kapsamı), sağlıksız baseline=INCONCLUSIVE; yalnız sahip olunan test kaynakları temizleniyor. Beklenen sonuç farklıysa gerekçesi incelenir ve raporlanır.
 
@@ -285,5 +295,6 @@ Pod başına gözlem süresi 60 saniye, her HTTP isteği için zaman aşımı 2 
 | 2026-12-22 | M1.6 tamamlandı | A iki kez salt okunur dosya sistemi hatasıyla kapandı. B iki kez hazır oldu ve smoke testi geçti. |
 | 2026-12-22 | M1.7 tamamlandı | Bağımsız karar motoru 23 senaryoda ve 125 kontrol birleşiminde sınandı. M1.6 örnekleri A için FAIL, B için PASS verdi. |
 | 2026-12-22 | M1.8 tamamlandı | Go çalıştırıcısı iki geçici Kind ortamında gözlemleri toplayıp otomatik karar üretti. Her iki ortamın temizliği doğrulandı. |
+| 2026-12-23 | M1.9 tamamlandı | İki yerel Kind deneyinde kararlar ve temizlik durumu JSON ve Markdown dosyalarına kaydedildi. İki denemede de A için FAIL, B için PASS ve temizlik için VERIFIED görüldü. |
 
-**Sıradaki adım** M1.9 kapsamında kararları, doğrulanan ölçümleri ve temizleme durumunu JSON ve Markdown raporlarına kaydet.
+**Sıradaki adım** M1.10 kapsamında temiz ortamda deneyin tekrarlanabilirliğini otomatik kontrol et.

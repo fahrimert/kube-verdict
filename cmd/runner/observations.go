@@ -9,12 +9,14 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/fahrimert/kube-verdict/internal/evidence"
 	"github.com/fahrimert/kube-verdict/internal/validation"
 )
 
 // The sandbox emits one record after checking each live Pod against its
 // manifest. Pointers distinguish a missing measurement from false or zero.
 type record struct {
+	Manifest    string `json:"manifest"`
 	Scenario    string `json:"scenario"`
 	UID         string `json:"uid"`
 	Image       string `json:"image"`
@@ -39,16 +41,17 @@ var (
 func (r record) observation() validation.Observation {
 	// containerd may report either a digest or a registry reference with @digest.
 	o := validation.Observation{ImageDigest: r.Image[strings.LastIndexByte(r.Image, '@')+1:]}
-	if r.ReadOnly == nil || r.Ready == nil {
-		return o
+	if r.ReadOnly != nil {
+		o.Policy = validation.Failed
+		if *r.ReadOnly {
+			o.Policy = validation.Passed
+		}
 	}
-	o.Policy = validation.Failed
-	if *r.ReadOnly {
-		o.Policy = validation.Passed
-	}
-	o.Readiness = validation.Failed
-	if *r.Ready {
-		o.Readiness = validation.Passed
+	if r.Ready != nil {
+		o.Readiness = validation.Failed
+		if *r.Ready {
+			o.Readiness = validation.Passed
+		}
 	}
 	if r.ExitCode != nil {
 		o.StartupExitCode = r.ExitCode
@@ -67,39 +70,74 @@ func (r record) observation() validation.Observation {
 	return o
 }
 
-type result struct {
-	scenario string
-	decision validation.Decision
-}
+var scenarios = [...]string{"baseline", "candidate-a", "candidate-b"}
 
-func evaluateRun(data []byte) ([2]result, error) {
-	var results [2]result
+// Preserve the valid prefix for diagnostics if the sandbox stopped early.
+func readObservations(data []byte) ([3]record, error) {
+	var records [3]record
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	seen := make(map[string]bool)
-	var baseline validation.Observation
-	for i, name := range []string{"baseline", "candidate-a", "candidate-b"} {
+	for i, name := range scenarios {
 		var r record
 		if err := decoder.Decode(&r); err != nil {
-			return results, fmt.Errorf("missing or malformed observation for %s", name)
+			return records, fmt.Errorf("missing or malformed observation for %s", name)
 		}
 		if r.Scenario != name || r.UID == "" || seen[r.UID] {
-			return results, fmt.Errorf("unexpected scenario or Pod identity for %s", name)
+			return records, fmt.Errorf("unexpected scenario or Pod identity for %s", name)
 		}
 		seen[r.UID] = true
-		if i == 0 {
-			baseline = r.observation()
-			continue
-		}
-		results[i-1] = result{name, validation.Evaluate(validation.Evidence{
-			EnvironmentVerified: true, // Only called after successful isolation and cleanup.
-			CandidateApplied:    true, // The sandbox rejects mismatched live Pods.
-			Baseline:            baseline,
-			Candidate:           r.observation(),
-		})}
+		records[i] = r
 	}
 	if decoder.Decode(new(any)) != io.EOF {
-		return results, errors.New("unexpected extra sandbox output")
+		return records, errors.New("unexpected extra sandbox output")
 	}
-	return results, nil
+	return records, nil
+}
+
+func evaluateRun(report *evidence.Report, data []byte, sandboxErr error) {
+	// A failed experiment can still have a successful teardown. Require an
+	// explicit final acknowledgement for this particular cluster.
+	marker := []byte(fmt.Sprintf("{\"cleaned\":\"%s\"}\n", report.RunID))
+	data, cleaned := bytes.CutSuffix(data, marker)
+	if cleaned {
+		report.Cleanup = evidence.Verified
+	}
+	records, err := readObservations(data)
+	var observations [3]validation.Observation
+	for i, name := range scenarios {
+		r := records[i]
+		observations[i] = r.observation()
+		report.Scenarios[i] = evidence.Observed(name, r.Manifest, observations[i])
+	}
+	switch {
+	case !cleaned:
+		report.Failure = "Sandbox cleanup could not be verified."
+	case sandboxErr != nil && records[0].Scenario == "":
+		report.Failure = "Sandbox failed before a baseline could be verified."
+	case sandboxErr != nil && records[1].Scenario == "" && (observations[0].Readiness != validation.Passed || observations[0].Smoke != validation.Passed):
+		report.Failure = "Baseline health was not confirmed. Candidates were skipped."
+	case err != nil:
+		report.Failure = err.Error()
+	case sandboxErr != nil:
+		report.Failure = "The sandbox did not complete successfully."
+	}
+	for i := 1; i < len(records); i++ {
+		s := &report.Scenarios[i]
+		if report.Failure != "" {
+			s.Verdict, s.Reason = validation.Inconclusive, report.Failure
+			continue
+		}
+		if s.Manifest == evidence.Unknown || report.Scenarios[0].Manifest == evidence.Unknown {
+			s.Verdict, s.Reason = validation.Inconclusive, "Missing or invalid deployment digest."
+			continue
+		}
+		d := validation.Evaluate(validation.Evidence{
+			EnvironmentVerified: true, // Run and cleanup checks succeeded.
+			CandidateApplied:    true, // The sandbox rejects mismatched live Pods.
+			Baseline:            observations[0],
+			Candidate:           observations[i],
+		})
+		s.Verdict, s.Reason = d.Verdict, d.Reason
+	}
 }
