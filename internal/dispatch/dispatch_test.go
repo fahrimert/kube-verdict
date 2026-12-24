@@ -164,3 +164,64 @@ func TestPartialJournalDoesNotRestart(t *testing.T) {
 		t.Fatal("accepted incomplete journal")
 	}
 }
+
+func TestRecoverOnlyReadsThePublishedClaim(t *testing.T) {
+	t.Chdir(t.TempDir())
+	id := NewID()
+	if got, err := Recover(uid, id); err == nil || got.CleanupVerified {
+		t.Fatalf("recovered missing claim: %+v, %v", got, err)
+	}
+	if _, err := os.Stat("reports"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("recovery created a journal: %v", err)
+	}
+	initial, err := Once(uid, func(id string) error {
+		if got, err := Recover(uid, id); err != nil || got.Phase != Running || got.CleanupVerified {
+			t.Fatalf("recovered active claim: %+v, %v", got, err)
+		}
+		return saveDemo(id)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, wrong := range []string{"", "../bad", id} {
+		if got, err := Recover(uid, wrong); err == nil || got.CleanupVerified || got.Phase == Completed {
+			t.Fatalf("accepted mismatched claim: %+v, %v", got, err)
+		}
+	}
+	if got, err := Recover(uid, initial.RunID); err != nil || got != initial || !got.CleanupVerified {
+		t.Fatalf("lost completed result: %+v, %v", got, err)
+	}
+}
+
+func TestRecoverCancelledExperiment(t *testing.T) {
+	t.Chdir(t.TempDir())
+	initial, err := Once(uid, func(id string) error {
+		r := evidence.New(id, time.Now())
+		r.Finished = time.Now().UTC()
+		r.Cleanup = evidence.Verified
+		r.Failure = "cancelled"
+		r.Scenarios[1] = evidence.Scenario{Name: "candidate-a", Verdict: validation.Inconclusive}
+		r.Scenarios[2] = evidence.Scenario{Name: "candidate-b", Verdict: validation.Inconclusive}
+		if _, err := r.Save(); err != nil {
+			t.Fatal(err)
+		}
+		return errors.New("worker stopped")
+	})
+	if err == nil || !initial.CleanupVerified || initial.Phase != Inconclusive {
+		t.Fatalf("lost cleanup on interrupted run: %+v, %v", initial, err)
+	}
+	recovered, err := Recover(uid, initial.RunID)
+	if err == nil || recovered != initial {
+		t.Fatalf("cancelled replay: %+v, %v", recovered, err)
+	}
+	if got, err := Once(uid, neverStart(t)); err == nil || got != initial {
+		t.Fatalf("inconsistent CLI replay: %+v, %v", got, err)
+	}
+	receipt := filepath.Join("reports", "requests", uid, "evidence.sha256")
+	if err := os.WriteFile(receipt, []byte("corrupt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Recover(uid, initial.RunID); err == nil || got.CleanupVerified || got.Phase != Inconclusive {
+		t.Fatalf("accepted corrupted receipt: %+v, %v", got, err)
+	}
+}

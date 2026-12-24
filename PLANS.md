@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 24 Aralık 2026 — M2.4 tamamlandı. Controller yönetim cluster'ında çalışıyor. İki süreç ayrı Kubernetes yetkileri kullanıyor. Çalışan bir deneyin iptali ve doğrulanmış temizlik sonrası isteğin silinmesi yerel Kind ortamında sınandı.
+**Durum** 24 Aralık 2026 — M2 tamamlandı. Yerel Kind demosunda controller yeniden başladığında deney devam ediyor. Çalıştırıcı kontrollü kapandığında yeni süreç yerel kaydı doğrulayarak aynı deneyin sonucunu ve temizlik durumunu bildiriyor. [Kurulum ve demo](README.md) için `make test-handoff` kullanılıyor.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -249,7 +249,7 @@ Yerel Go testleri, yarış denetimi, `go vet`, `go mod tidy -diff`, derleme, bi�
 
 **Çıkış kriteri:** Komutlar dokümante, deney tekrar edilebilir, gözlenen A=FAIL ve B=PASS (MVP kapsamı), sağlıksız baseline=INCONCLUSIVE; yalnız sahip olunan test kaynakları temizleniyor. Beklenen sonuç farklıysa gerekçesi incelenir ve raporlanır.
 
-### M2 — Kubernetes operatörü
+### M2 — Kubernetes operatörü (tamamlandı)
 
 #### M2.1 — İsteklerin tekrarlanması ve ortamların ayrılması (tamamlandı)
 
@@ -317,9 +317,23 @@ Düzeltmeden sonra `make test-handoff` yönetim ortamı `kv-29921c49-06e` üzeri
 
 **Sınırlar** Yerel makineye ve `/status` yazabilen iki sürece güveniliyor. Çalıştırıcı temizlik onayını iletmeden kapanırsa silme beklemede kalabilir. Kaynakların sahipliği ve yerel kayıt incelenmeden zorla temizlik yapılmaz. [Test rehberi](test/operator/README.md) bu sınırları ve tekrar adımlarını içerir.
 
-#### Kalan adımlar
+#### M2.5 — Kesinti sonrası sonuç aktarımı ve uçtan uca testler (tamamlandı)
 
-- [ ] M2.5 — Gerçek operatörle yeniden başlatma ve uçtan uca testler, README.
+Çalıştırıcı temizliği doğrulayıp raporu kaydettikten sonra Kubernetes'e sonucu yazamadan kapanabiliyordu. Artık karşılaştırma yarıda kesilse bile doğrulanmış temizlik içeren raporun SHA-256 özeti saklanıyor. [Yerel kayıt kontrolü](internal/dispatch/dispatch.go), Kubernetes'te deney kimliği bulunan bir istekte yalnızca o UID ve kimliğe ait kaydı okuyor. Eksik veya bozuk kayıtta yeni deney başlatmıyor. Silinen veya süresi dolmuş isteğin kararı sonradan değişmiyor.
+
+`make test-handoff` geçici yönetim cluster'ı `kv-b54d7677-33d` içinde aynı isimle, farklı UID'lerle üç istek oluşturdu. Yetki kontrolleri geçti. İlk isteğin kararları `kubectl get` ve `kubectl describe` çıktılarında görüldü.
+
+| Deney | Kesinti | Gözlenen sonuç |
+|---|---|---|
+| `kv-8d0148305eaf` | Controller Pod'u değiştirildi | Aynı deney tamamlandı. A FAIL, B PASS, temizlik VERIFIED |
+| `kv-1bcbe328af38` | Deney ortamı kurulduğunda yerel çalıştırıcıya SIGTERM gönderildi | Önce yerel rapor yazıldı. Yeni süreç aynı kimlikle iki INCONCLUSIVE kararı ve temizlik onayı iletti. UID tekrarında yeni ortam açılmadı |
+| `kv-36936c1549a4` | Controller kapalıyken istek silindi | İptal raporu kaydedildi. Temizlik onayından sonra controller geri geldiğinde kayıt silindi |
+
+`make test-e2e` ile iki ayrı başarılı karşılaştırma aynı ölçümleri verdi. Sağlıksız başlangıçta adaylar atlandı. `make test-api`, `make verify-api`, `make test`, `go test -race -count=1 ./...`, `go vet`, derleme, modül, biçim ve betik kontrolleri geçti. Üç operatör raporunun SHA-256 özetleri doğrulandı. Sekiz geçici ortamın node, hedef container, ağ, geçici controller imaj etiketi ve çalışma dizini kontrolleri temiz çıktı.
+
+[README](README.md) kurulum, demo ve rapor okumayı, [operatör rehberi](test/operator/README.md) ise kontrol ve kurtarma adımlarını anlatıyor.
+
+**Sınırlar** Çalıştırıcı yalnızca kanıtı kurtarır. Yarım kalan Pod testini ortasından sürdürmez. Kimlik kaydından sonra raporsuz ani süreç çıkışı yerel alt süreçle sınandı. Canlı testte kontrollü kapanma kullanıldı. Güç kaybı ve canlı ortamda SIGKILL denenmedi. Kanıt veya temizlik doğrulanamazsa silme beklemede kalabilir. Yerel kayıtlar ve durum yazabilen süreçler güvenilen sınırda kalır.
 
 **Kabul kontrolleri**
 
@@ -328,7 +342,7 @@ Düzeltmeden sonra `make test-handoff` yönetim ortamı `kv-29921c49-06e` üzeri
 - [x] Deney girdisi, süre sınırı ve ortam profili ile aşama, koşullar, kararlar ve kanıt referansı şemada doğrulandı.
 - [x] Pending → Running → Baseline → Candidate → Evaluating → terminal sonuç akışı ve ayrı temizlik koşulu eklendi.
 - [x] Deney kimliği, tekrarlı istek, süre sınırı, controller yeniden başlatma ve silme sırasında finalizer ile temizlik sınandı.
-- [ ] M2.5'te çalıştırıcı kesintisi ve tekrar deneme sınırlarını uçtan uca doğrula.
+- [x] Çalıştırıcı kontrollü kapatıldı. Yeni süreç aynı UID için ikinci deneyi açmadan ilk deneyin belirsiz sonucunu ve doğrulanmış temizliğini yayımladı.
 - [x] İlk doğrulama çekirdeği ValidationRun üzerinden tetiklendi. Controller shell veya Docker çağrısı yapmıyor.
 
 **Çıkış kriteri:** Bir CR oluşturarak aynı başarısız ve başarılı deneyler tekrar edilebiliyor; controller restart/reconcile durumunda çift deney oluşturmuyor; testler ve `kubectl get/describe` ile sonuç görülebiliyor.
@@ -385,5 +399,6 @@ Düzeltmeden sonra `make test-handoff` yönetim ortamı `kv-29921c49-06e` üzeri
 | 2026-12-24 | M2.2 tamamlandı | ConfigMap yerine ValidationRun kullanıldı. Şema kontrolleri ve iki cluster ile gerçek deney geçti. |
 | 2026-12-24 | M2.3 tamamlandı | Yerel controller isteği otomatik izledi. İki canlı deneyde controller yeniden başladı ve çalışan deneyi çoğaltmadan sonucu yazdı. |
 | 2026-12-24 | M2.4 tamamlandı | Controller Pod olarak kuruldu. Ayrı RBAC hesapları, Pod değişimi ve aktif deney iptalinden sonra temizlik doğrulandı. |
+| 2026-12-24 | M2.5 ve M2 tamamlandı | Controller ve çalıştırıcı kesintileri, UID tekrarları, iptal ve temizlik canlı Kind testinde doğrulandı. Kurulum ve demo README'ye eklendi. |
 
-**Sıradaki adım** M2.5 kapsamında operatörün uçtan uca testlerini kesinti ve tekrarlı istek senaryolarıyla tamamla. Kurulum, demo ve kurtarma adımlarını README'de anlat.
+**Sıradaki adım** M3 kapsamında ilk Kyverno bulgusu için giriş biçimini ve seçili Deployment ile eşleştirmeyi planla. M3 başlamadı.

@@ -47,7 +47,7 @@ help:
 	  'make verify-api    Check generated files without modifying them' \
 	  'make test-api      Validate the API in a disposable Kind cluster' \
 	  'make controller    Build the ValidationRun controller' \
-	  'make test-handoff  Check controller RBAC, restart and cancellation in Kind'
+	  'make test-handoff  Test RBAC, controller and worker restarts, and cancellation in Kind'
 
 generate: verify-tools
 	$(CONTROLLER_GEN) object crd paths=./api/... output:crd:dir=config/crd/bases

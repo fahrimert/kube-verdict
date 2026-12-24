@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -113,6 +114,10 @@ func evaluateRun(report *evidence.Report, data []byte, sandboxErr error) {
 	switch {
 	case !cleaned:
 		report.Failure = "Sandbox cleanup could not be verified."
+	case errors.Is(sandboxErr, context.Canceled):
+		report.Failure = "Experiment cancelled before completion."
+	case errors.Is(sandboxErr, context.DeadlineExceeded):
+		report.Failure = "Experiment exceeded its time limit."
 	case sandboxErr != nil && records[0].Scenario == "":
 		report.Failure = "Sandbox failed before a baseline could be verified."
 	case sandboxErr != nil && records[1].Scenario == "" && (observations[0].Readiness != validation.Passed || observations[0].Smoke != validation.Passed):

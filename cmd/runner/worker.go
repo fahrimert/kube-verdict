@@ -14,7 +14,6 @@ import (
 	api "github.com/fahrimert/kube-verdict/api/v1alpha1"
 	"github.com/fahrimert/kube-verdict/internal/control"
 	"github.com/fahrimert/kube-verdict/internal/dispatch"
-	"github.com/fahrimert/kube-verdict/internal/evidence"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -75,32 +74,49 @@ func (w worker) poll(ctx context.Context) error {
 	}
 	for i := range runs.Items {
 		run := &runs.Items[i]
-		if !accepted(run) {
+		old := run.Status.Worker
+		active := accepted(run)
+		// A worker can stop after teardown but before the final status update.
+		// Deleting and expired requests may only recover a cleanup receipt.
+		late := (run.DeletionTimestamp != nil || run.Status.Phase == "Inconclusive") &&
+			old != nil && old.RunID != "" && !old.CleanupVerified && slices.Contains(run.Finalizers, control.Finalizer)
+		if !active && !late {
 			continue
 		}
 		if err := control.VerifyNamespace(ctx, w.Client, w.namespaceUID); err != nil {
 			return err
 		}
-		timeout, _ := control.Timeout(run)
-		var saved evidence.Report
-		status, err := dispatch.Once(string(run.UID), func(id string) error {
-			// An in-progress observation must have a matching local claim.
-			// Never start over after losing the worker's journal.
-			if run.Status.Worker != nil || run.Status.Phase != "Pending" {
-				return errors.New("missing prior worker claim")
-			}
-			var execErr error
-			saved, execErr = w.execute(ctx, run, id, timeout)
-			return execErr
-		})
-		if status.Phase == dispatch.Running {
-			return nil
+		var status dispatch.Status
+		var err error
+		uid := string(run.UID)
+		switch {
+		case old != nil:
+			status, err = dispatch.Recover(uid, old.RunID)
+		case run.Status.Phase == "Pending":
+			timeout, _ := control.Timeout(run)
+			status, err = dispatch.Once(uid, func(id string) error {
+				return w.execute(ctx, run, id, timeout)
+			})
+		default:
+			continue
 		}
-		out := api.WorkerObservation{Stage: "Error", RunID: saved.RunID, CleanupVerified: saved.Cleanup == evidence.Verified}
-		if err == nil && status.Phase == dispatch.Completed {
-			out = api.WorkerObservation{Stage: "Finished", RunID: status.RunID, CandidateA: api.Verdict(status.A), CandidateB: api.Verdict(status.B), CleanupVerified: true}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if status.Phase == dispatch.Running || (late && !status.CleanupVerified) {
+			continue
+		}
+		out := api.WorkerObservation{Stage: "Error", RunID: status.RunID, CleanupVerified: status.CleanupVerified}
+		if old != nil && !status.CleanupVerified {
+			// Preserve the original ID for manual inspection even if the
+			// journal is damaged. No evidence reference is safe to publish.
+			out.RunID = old.RunID
+		}
+		if err == nil && status.Phase == dispatch.Completed && active {
+			out.Stage = "Finished"
+			out.CandidateA, out.CandidateB = api.Verdict(status.A), api.Verdict(status.B)
 		} else if err != nil {
-			fmt.Fprintln(os.Stderr, "Experiment failed:", err)
+			fmt.Fprintln(os.Stderr, "Experiment inconclusive:", err)
 		}
 		return w.publish(ctx, run, out)
 	}
@@ -148,38 +164,32 @@ func (w worker) publish(ctx context.Context, run *api.ValidationRun, obs api.Wor
 	})
 }
 
-func (w worker) execute(ctx context.Context, run *api.ValidationRun, id string, timeout time.Duration) (evidence.Report, error) {
+func (w worker) execute(ctx context.Context, run *api.ValidationRun, id string, timeout time.Duration) error {
 	progress := api.WorkerObservation{Stage: "Running", RunID: id}
 	if err := w.publish(ctx, run, progress); err != nil {
-		return evidence.Report{}, err
+		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	type result struct {
-		report evidence.Report
-		err    error
-	}
-	done := make(chan result, 1)
+	done := make(chan error, 1)
 	go func() {
-		saved, err := experiment(ctx, id, timeout, false, os.Stderr)
-		done <- result{saved, err}
+		_, err := experiment(ctx, id, timeout, false, os.Stderr)
+		done <- err
 	}()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
 		select {
-		case completed := <-done:
-			return completed.report, completed.err
+		case err := <-done:
+			return err
 		case <-ctx.Done():
-			completed := <-done
-			return completed.report, completed.err
+			return <-done
 		case <-ticker.C:
 			// Deletion must interrupt even a long step with no progress changes.
 			current, err := w.current(ctx, run)
 			if err != nil || !accepted(current) || current.Status.Worker == nil || current.Status.Worker.RunID != id {
 				cancel()
-				completed := <-done
-				return completed.report, completed.err
+				return <-done
 			}
 			// Observe the phase written only by the trusted sandbox script.
 			data, _ := os.ReadFile(filepath.Join(".tools", id, "phase"))
@@ -194,8 +204,7 @@ func (w worker) execute(ctx context.Context, run *api.ValidationRun, id string, 
 				if err := w.publish(ctx, run, next); err != nil {
 					if errors.Is(err, errStale) || client.IgnoreNotFound(err) == nil {
 						cancel()
-						completed := <-done
-						return completed.report, completed.err
+						return <-done
 					}
 					fmt.Fprintln(os.Stderr, "Progress update failed:", err)
 				} else {

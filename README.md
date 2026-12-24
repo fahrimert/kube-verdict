@@ -1,0 +1,113 @@
+# KubeVerdict
+
+KubeVerdict tests a Kubernetes security patch against a running demo before
+you decide whether to use it. The demo web server needs a writable `/tmp`
+at startup. Both patches make its root filesystem read-only. Only one lets
+the server start and serve requests.
+
+| Deployment | Read-only root | Expected behavior | Verdict |
+|---|---|---|---|
+| [Baseline](deploy/demo/baseline.yaml) | No | Writes to `/tmp` and serves HTTP | Reference |
+| [A](deploy/demo/candidate-a.yaml) | Yes | Exits when it tries to create a temporary file | `FAIL` |
+| [B](deploy/demo/candidate-b.yaml) | Yes | Writes to a memory-backed `emptyDir` mounted at `/tmp` and serves HTTP | `PASS` |
+
+This local prototype supports one synthetic workload and these fixed patches.
+A `PASS` covers the observed policy, readiness and HTTP checks in this run.
+It makes no claim about production safety, resilience or cost.
+
+## Run the operator demo
+
+Use a trusted Linux amd64 machine with Bash, GNU Make, coreutils, curl, tar,
+gzip, jq and a local Docker engine at `/var/run/docker.sock`. Docker needs
+BuildKit and `docker image save --platform` support. Allow space for two
+concurrent single-node Kind clusters. Kind creates privileged node containers.
+
+Run from the repository root. First-time setup needs network access for
+tool binaries, Go modules and container images.
+
+```sh
+make tools
+make doctor
+make test
+make image
+docker --host unix:///var/run/docker.sock pull alpine:3.21
+docker --host unix:///var/run/docker.sock pull kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+make test-handoff
+```
+
+With those dependencies cached, repeat just `make test-handoff`. The test
+creates a temporary control cluster, installs the CRD, roles and controller,
+starts a local worker, and submits three requests in sequence. It uses
+explicit temporary kubeconfigs and removes the clusters on normal exit.
+The controller is installed only for the duration of the test.
+
+| What the test does | What to look for |
+|---|---|
+| Replaces the controller Pod during an active run | Same experiment ID, `Completed`, A `FAIL` and B `PASS` |
+| Stops the worker with SIGTERM and starts a new worker | Same ID, both verdicts `INCONCLUSIVE`, cleanup verified |
+| Deletes an active request while the controller is offline | Worker tears down the sandbox. The controller releases the request when it returns. |
+
+The test prints `kubectl get` and `kubectl describe` output for the first
+request. `Completed` means the comparison produced two decisions. The two
+verdicts tell you which patch passed. Cancellation messages during the
+remaining checks are expected. Check the final exit code of Make.
+
+## How a request runs
+
+```text
+Control Kind cluster             Trusted Linux host        Experiment Kind cluster
+ValidationRun + controller  <--> local Go worker     ---> baseline, patch A, patch B
+        status                        |
+                                      +--> reports/<run-id>/
+```
+
+1. The [controller](internal/controller/validationrun.go) watches
+   [ValidationRun requests](config/samples/kubeverdict_v1alpha1_validationrun.yaml)
+   in `kv-requests`. It adds a cleanup finalizer and accepts the fixed demo.
+2. The [worker](cmd/runner/worker.go) records the request UID and run ID
+   before creating a separate Kind cluster. Docker access stays on the host.
+3. The [sandbox](test/sandbox/README.md) checks selected TCP paths, applies
+   the network policy and runs each Deployment in turn. The runner checks
+   the live Pod settings and startup, readiness, and HTTP 200 with body `ok`
+   on `/healthz`, `/readyz` and `/smoke` where the app starts.
+4. The worker tears down the experiment and saves evidence. The controller
+   publishes the decisions, conditions and a reference to the local report.
+   Missing measurements, an unhealthy baseline or unverified cleanup prevent
+   a successful comparison.
+
+## Read the evidence
+
+Copy the run ID from the `EVIDENCE` column or the printed report path.
+Reports stay on the host after the disposable clusters are gone.
+
+```sh
+read -r -p 'Run ID from the demo: ' id
+cat "reports/$id/report.md"
+jq '{run_id, cleanup, run_error, scenarios: [.scenarios[] | {name, readiness, http_smoke, verdict, reason}]}' "reports/$id/evidence.json"
+```
+
+A request UID gets one attempt per intact local journal. On restart the
+worker checks the saved run ID and report checksum. It can recover a result
+or a cleanup confirmation. An interrupted comparison stays inconclusive.
+Keep `reports/requests/` with the evidence. Use a new request UID for a fresh
+experiment after checking cleanup.
+
+A forced process kill, host failure or missing receipt can leave resources
+and a pending deletion. Inspect the journal, report and `.tools/<run-id>/`
+before taking action. Never remove resources based only on their names.
+The [operator guide](test/operator/README.md) covers permissions and recovery.
+Keep kubeconfigs, tokens and reports private. Use only trusted local data.
+The network checks cover specific paths and do not prove complete isolation.
+
+## Other checks
+
+| Command | Scope |
+|---|---|
+| `make test` | Go tests, including interrupted claims and changed evidence |
+| `make verify-api` | Check generated API files for drift |
+| `make test-api` | Verify the CRD and its status rules in a disposable cluster |
+| `make validate` | Compare both patches once without the operator |
+| `make test-e2e` | Repeat the comparison twice and exercise an unhealthy baseline |
+
+See the [experiment notes](docs/experiments/readonly-root-filesystem.md)
+for measurement details and the [project plan](PLANS.md) for milestones.

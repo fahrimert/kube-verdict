@@ -29,11 +29,12 @@ var (
 )
 
 type Status struct {
-	UID   string             `json:"uid"`
-	RunID string             `json:"run_id,omitempty"`
-	Phase string             `json:"phase"`
-	A     validation.Verdict `json:"candidate_a,omitempty"`
-	B     validation.Verdict `json:"candidate_b,omitempty"`
+	UID             string             `json:"uid"`
+	RunID           string             `json:"run_id,omitempty"`
+	Phase           string             `json:"phase"`
+	A               validation.Verdict `json:"candidate_a,omitempty"`
+	B               validation.Verdict `json:"candidate_b,omitempty"`
+	CleanupVerified bool               `json:"cleanup_verified,omitempty"`
 }
 
 func NewID() string {
@@ -45,12 +46,27 @@ func NewID() string {
 // Once allows a restarted coordinator to observe an active run or recover its
 // published result. A lost worker without a report must never trigger a retry.
 func Once(uid string, execute func(string) error) (Status, error) {
+	return dispatch(uid, "", execute)
+}
+
+// Recover inspects a claim that was already published to Kubernetes. It never
+// allocates another ID, even if the local journal has disappeared.
+func Recover(uid, id string) (Status, error) {
+	if !idPattern.MatchString(id) {
+		return Status{}, errors.New("invalid expected experiment ID")
+	}
+	return dispatch(uid, id, nil)
+}
+
+func dispatch(uid, expected string, execute func(string) error) (Status, error) {
 	if !uidPattern.MatchString(uid) {
 		return Status{}, errors.New("invalid request UID")
 	}
 	dir := filepath.Join("reports", "requests", uid)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return Status{}, err
+	if execute != nil {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return Status{}, err
+		}
 	}
 	lock, err := os.Open(dir)
 	if err != nil {
@@ -68,7 +84,11 @@ func Once(uid string, execute func(string) error) (Status, error) {
 
 	claim := filepath.Join(dir, "run-id")
 	data, err := os.ReadFile(claim)
+	if execute == nil && (err != nil || string(data) != expected) {
+		return Status{}, errors.New("missing or mismatched experiment claim")
+	}
 	newRun := errors.Is(err, os.ErrNotExist)
+	var execErr error
 	switch {
 	case newRun:
 		// A remaining receipt or an unexpected file means the journal
@@ -86,15 +106,14 @@ func Once(uid string, execute func(string) error) (Status, error) {
 			return Status{}, err
 		}
 		data = []byte(id)
-		if err := execute(id); err != nil {
-			return incomplete(uid, id), err
-		}
+		execErr = execute(id)
 	case err != nil:
 		return Status{}, err
 	case !idPattern.Match(data):
 		return Status{}, errors.New("invalid experiment claim")
 	}
-	return result(uid, string(data), filepath.Join(dir, "evidence.sha256"), newRun)
+	s, err := result(uid, string(data), filepath.Join(dir, "evidence.sha256"), newRun, execErr != nil)
+	return s, errors.Join(execErr, err)
 }
 
 func writeOnce(path, value string) error {
@@ -112,19 +131,24 @@ func incomplete(uid, id string) Status {
 
 // Use the same atomically published evidence for the initial and replayed
 // response. Only a small summary is allowed to leave the worker.
-func result(uid, id, receipt string, newRun bool) (Status, error) {
+func result(uid, id, receipt string, newRun, failed bool) (Status, error) {
 	s := incomplete(uid, id)
 	data, err := os.ReadFile(filepath.Join("reports", id, "evidence.json"))
 	if err != nil {
 		return s, fmt.Errorf("missing evidence for %s, inspect the sandbox before retrying with a new UID: %w", id, err)
 	}
 	var report evidence.Report
-	if err := json.Unmarshal(data, &report); err != nil || report.RunID != id || report.Cleanup != evidence.Verified || report.Failure != "" {
+	if err := json.Unmarshal(data, &report); err != nil || report.RunID != id || report.Cleanup != evidence.Verified {
 		return s, errors.New("incomplete or mismatched experiment evidence")
 	}
 	a, b := report.Scenarios[1], report.Scenarios[2]
-	if a.Name != "candidate-a" || b.Name != "candidate-b" || !decided(a.Verdict) || !decided(b.Verdict) {
-		return s, errors.New("no conclusive verdict for both candidates")
+	if a.Name != "candidate-a" || b.Name != "candidate-b" {
+		return s, errors.New("missing candidate evidence")
+	}
+	conclusive := report.Failure == "" && decided(a.Verdict) && decided(b.Verdict)
+	// A failed execution must never leave a replayable success receipt.
+	if failed && conclusive {
+		return s, errors.New("experiment failed despite conclusive evidence")
 	}
 	// Detect an edited or replaced report on replay. The journal and reports
 	// share a trust boundary, so this is not a signature.
@@ -135,6 +159,10 @@ func result(uid, id, receipt string, newRun bool) (Status, error) {
 		}
 	} else if saved, err := os.ReadFile(receipt); err != nil || string(saved) != sum {
 		return s, errors.New("missing receipt or changed evidence")
+	}
+	s.CleanupVerified = true
+	if !conclusive {
+		return s, errors.New("cleanup verified but comparison inconclusive")
 	}
 	s.Phase, s.A, s.B = Completed, a.Verdict, b.Verdict
 	return s, nil

@@ -96,8 +96,11 @@ func TestNoPassOnUnverifiedInput(t *testing.T) {
 			r.Status.Worker = nil
 			r.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Hour))
 		},
-		"missing cleanup":    func(r *api.ValidationRun) { r.Status.Worker.CleanupVerified = false },
-		"worker stopped":     func(r *api.ValidationRun) { r.Status.Worker = &api.WorkerObservation{Stage: "Error"} },
+		"missing cleanup": func(r *api.ValidationRun) { r.Status.Worker.CleanupVerified = false },
+		"worker stopped":  func(r *api.ValidationRun) { r.Status.Worker = &api.WorkerObservation{Stage: "Error"} },
+		"no receipt for claim": func(r *api.ValidationRun) {
+			r.Status.Worker = &api.WorkerObservation{Stage: "Error", RunID: "kv-111111111111"}
+		},
 		"changed generation": func(r *api.ValidationRun) { r.Generation++ },
 		"missing verdict":    func(r *api.ValidationRun) { r.Status.Worker.CandidateA = "" },
 		"invalid evidence":   func(r *api.ValidationRun) { r.Status.Worker.RunID = "../bad" },

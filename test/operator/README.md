@@ -64,7 +64,7 @@ synthetic. It does not deploy the demo.
 Run `make test-handoff` from the repository root after preparing the
 [local images and tools](../sandbox/README.md). The test needs `jq` and
 enough resources for two concurrent single-node Kind clusters. It creates
-one control cluster and two successive experiment clusters on the local
+one control cluster and three successive experiment clusters on the local
 Docker engine. Each experiment has its own teardown. It uses no existing
 Kubernetes context. The outer test has a 20-minute timeout.
 
@@ -103,6 +103,18 @@ It checks the new Pod UID, unchanged request and run IDs, final decisions,
 conditions, recorded timeout and cleanup. It replays the UID against the
 local journal and deletes the completed request.
 
+## Worker restart
+
+For the second request, the test sends SIGTERM to its own worker while a
+sandbox exists. The worker cancels the experiment and lets the sandbox
+verify teardown. The process saves the report and checksum before exiting
+with the Kubernetes result still pending. The test checks the local evidence
+and the pending status before starting another worker. The replacement reads
+the existing UID and run ID, validates the checksum and publishes
+`Inconclusive` with `CleanupVerified=True`. Replaying the UID at the command
+line returns the same ID, two `INCONCLUSIVE` verdicts and exit code 1.
+The test separately checks the Docker labels and workspace for leftovers.
+
 ## Cancellation
 
 The [finalizer](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/)
@@ -116,8 +128,8 @@ In this Kind test, deletion advanced the resource generation by one. The
 worker accepts that change only during deletion with the same spec, UID
 and run ID. It drops any verdicts from this late acknowledgment.
 
-The test reuses the request name with a new UID. It scales the controller to
-zero, deletes the active request and checks that the finalizer is still present
+The third request reuses the demo name with a new UID. The test scales the
+controller to zero, deletes the active request and checks that the finalizer is still present
 after the worker reports cleanup. It verifies both inconclusive verdicts in
 the local report and checks that the run directory, containers and network
 are gone. The controller then starts again and releases the request.
@@ -126,16 +138,19 @@ are gone. The controller then starts again and releases the request.
 
 [Dispatch](../../internal/dispatch/dispatch.go) uses a non-blocking Linux file
 lock per UID in `reports/requests/<uid>/`. The first worker records the run ID
-before creating resources. After a successful run it stores the SHA-256 of
-the JSON evidence. A replay reads the published evidence and checks the
-receipt. `Completed` means both candidates received a decision. An individual
-candidate may have failed.
+before creating resources. It stores the SHA-256 of the JSON evidence
+after verifying teardown, even when a comparison was interrupted. A replay
+checks the receipt against the published evidence. The recovery path for
+a claimed request cannot start a new experiment or create a new journal.
+`Completed` means both candidates received a decision. An individual candidate
+may have failed.
 
 | Condition | Worker response |
 |---|---|
 | Another invocation holds the lock | `Running` without starting a new experiment |
 | Same UID with a complete, unchanged report and receipt | Original decisions and run ID |
-| Worker stopped after recording the ID, or evidence is incomplete or changed | `Inconclusive` and nonzero exit, no automatic rerun |
+| Interrupted comparison with valid cleanup evidence and receipt | `Inconclusive`, verified cleanup, no automatic rerun |
+| Claim without a valid report and receipt | `Inconclusive`, cleanup unknown, no automatic rerun |
 | Invalid UID or damaged request identity | Error before starting another experiment |
 
 Keep the journal and evidence together. Deleting the journal loses duplicate
@@ -147,9 +162,24 @@ If a worker is interrupted, inspect the run-specific Docker resources and
 `.tools/<run-id>` before requesting a new experiment. Abrupt termination can
 leave resources behind. This prototype can recover a published result after
 a coordinator restart. It cannot resume a terminated worker midway through
-a Pod check. If the worker dies or loses API access before acknowledging
-teardown, deletion can remain pending. Inspect the UID journal, report,
-node identity and network ownership before any manual recovery. Never
+a Pod check. If a local receipt exists, a restarted worker can also deliver
+cleanup confirmation for a deleting or expired request. It cannot change
+the verdicts in this case.
+
+With missing or damaged evidence, deletion can remain pending. Use the
+original request UID to locate `reports/requests/<uid>/run-id`. Compare that
+ID with the worker observation, the report directory, and any matching
+Docker resources. The following read-only checks use the local engine.
+Use the exact run ID from the journal.
+
+```sh
+read -r -p 'Run ID: ' id
+docker --host unix:///var/run/docker.sock ps -a --filter "label=io.x-k8s.kind.cluster=$id"
+docker --host unix:///var/run/docker.sock ps -a --filter "label=kube-verdict.run=$id"
+docker --host unix:///var/run/docker.sock network ls --filter "label=kube-verdict.run=$id"
+```
+
+Confirm node identity and network ownership before any manual recovery. Never
 infer successful cleanup from elapsed time or remove resources by name alone.
 Delete requests while the namespace and controller are still available.
 

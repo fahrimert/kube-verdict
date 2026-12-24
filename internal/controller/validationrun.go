@@ -114,7 +114,7 @@ func advance(run *api.ValidationRun, now time.Time) time.Duration {
 		phase = "Inconclusive"
 		s.CandidateA, s.CandidateB = "INCONCLUSIVE", "INCONCLUSIVE"
 		s.EvidenceRef = ""
-		if reason == "WorkerFailed" && w.Stage == "Error" && evidenceID.MatchString(w.RunID) {
+		if reason == "WorkerFailed" && cleaned(w) {
 			s.EvidenceRef = w.RunID
 		}
 	} else {

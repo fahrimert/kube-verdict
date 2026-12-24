@@ -54,6 +54,11 @@ controller_uid() {
             .metadata.uid'
 }
 
+start_worker() {
+    .tools/bin/runner -worker -control-name "$name" -namespace-uid "$1" &
+    worker_pid=$!
+}
+
 test_handoff() {
     local namespace_uid uid id replay pod_uid
     namespace_uid=$(k get namespace kv-requests -o jsonpath='{.metadata.uid}')
@@ -67,8 +72,7 @@ test_handoff() {
         k -n kv-requests create -f - -o jsonpath='{.metadata.uid}')
     [[ $uid =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
     k -n kv-requests wait "$resource/demo" --for=jsonpath='{.status.phase}'=Pending --timeout=40s
-    .tools/bin/runner -worker -control-name "$name" -namespace-uid "$namespace_uid" &
-    worker_pid=$!
+    start_worker "$namespace_uid"
     k -n kv-requests wait "$resource/demo" --for=jsonpath='{.status.phase}'=Running --timeout=40s
     id=$(k -n kv-requests get "$resource" demo -o jsonpath='{.status.worker.runID}')
     [[ $id =~ ^kv-[0-9a-f]{12}$ && $id == "$(cat "reports/requests/$uid/run-id")" ]]
@@ -96,6 +100,7 @@ test_handoff() {
         sleep 1
     done
     k -n kv-requests get "$resource" demo
+    k -n kv-requests describe "$resource" demo
     k -n kv-requests get "$resource" demo -o json | jq -e --arg uid "$uid" --arg id "$id" '
         .metadata.uid==$uid and .status.observedGeneration==.metadata.generation and
         .status.phase=="Completed" and .status.worker==null and
@@ -110,6 +115,7 @@ test_handoff() {
     check_cleanup "$id"
     echo "Verified one experiment across a controller restart: $replay"
     k -n kv-requests delete "$resource/demo" --timeout=30s
+    test_worker_restart "$namespace_uid"
     test_cancellation
 }
 
@@ -124,6 +130,53 @@ check_cleanup() {
     [[ -z "$remaining" ]]
 }
 
+wait_for_sandbox() {
+    local id=$1 deadline=$((SECONDS + 180))
+    until [[ -s ".tools/$id/kubeconfig" ]]; do
+        (( SECONDS < deadline )) || return 1
+        kill -0 "$worker_pid"
+        sleep 1
+    done
+}
+
+test_worker_restart() {
+    local uid id replay code=0
+    uid=$(k -n kv-requests create -f "$sample" -o jsonpath='{.metadata.uid}')
+    k -n kv-requests wait "$resource/demo" --for=jsonpath='{.status.phase}'=Running --timeout=40s
+    id=$(k -n kv-requests get "$resource/demo" -o jsonpath='{.status.worker.runID}')
+    [[ $id =~ ^kv-[0-9a-f]{12}$ && $id == "$(cat "reports/requests/$uid/run-id")" ]]
+    wait_for_sandbox "$id"
+    echo "Stopping worker during $id before it can publish a result"
+    kill -TERM "$worker_pid"
+    wait "$worker_pid"
+    worker_pid=
+    check_cleanup "$id"
+    jq -e --arg id "$id" '.run_id==$id and .cleanup=="VERIFIED" and
+        .run_error=="Experiment cancelled before completion." and
+        .scenarios[1].verdict=="INCONCLUSIVE" and .scenarios[2].verdict=="INCONCLUSIVE"' \
+        "reports/$id/evidence.json" >/dev/null
+    [[ -s "reports/requests/$uid/evidence.sha256" ]]
+    # Only the restarted worker can deliver the outstanding receipt.
+    k -n kv-requests get "$resource/demo" -o json | jq -e --arg uid "$uid" --arg id "$id" '
+        .metadata.uid==$uid and .status.worker.runID==$id and .status.worker.cleanupVerified!=true and
+        .status.evidenceRef==null and .status.candidateA==null and .status.candidateB==null' >/dev/null
+    start_worker "$1"
+    k -n kv-requests wait "$resource/demo" --for=condition=Finished --timeout=40s
+    k -n kv-requests get "$resource/demo"
+    k -n kv-requests get "$resource/demo" -o json | jq -e --arg uid "$uid" --arg id "$id" '
+        .metadata.uid==$uid and .status.phase=="Inconclusive" and .status.evidenceRef==$id and
+        .status.worker==null and .status.candidateA=="INCONCLUSIVE" and .status.candidateB=="INCONCLUSIVE" and
+        any(.status.conditions[]; .type=="CleanupVerified" and .status=="True")' >/dev/null
+    [[ $(cat "reports/requests/$uid/run-id") == "$id" ]]
+    replay=$(.tools/bin/runner -request-uid "$uid") || code=$?
+    [[ $code == 1 ]]
+    jq -e --arg uid "$uid" --arg id "$id" '.uid==$uid and .run_id==$id and .phase=="Inconclusive" and
+        .cleanup_verified==true and .candidate_a=="INCONCLUSIVE" and .candidate_b=="INCONCLUSIVE"' <<< "$replay" >/dev/null
+    check_cleanup "$id"
+    k -n kv-requests delete "$resource/demo" --timeout=30s
+    echo "Verified worker restart without rerunning the experiment: $replay"
+}
+
 test_cancellation() {
     local uid id deadline
     uid=$(k -n kv-requests create -f "$sample" -o jsonpath='{.metadata.uid}')
@@ -133,11 +186,7 @@ test_cancellation() {
     # Keep the finalizer observable even after a fast teardown.
     k -n kv-requests scale deployment/kv-controller --replicas=0
     k -n kv-requests wait --for=delete pod -l app=kv-controller --timeout=45s
-    deadline=$((SECONDS + 180))
-    until [[ -s ".tools/$id/kubeconfig" ]]; do
-        (( SECONDS < deadline )) || return 1
-        sleep 1
-    done
+    wait_for_sandbox "$id"
     echo "Deleting active request $uid during $id"
     k -n kv-requests delete "$resource/demo" --wait=false
     deadline=$((SECONDS + 300))
