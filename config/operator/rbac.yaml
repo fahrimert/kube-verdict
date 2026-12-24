@@ -1,0 +1,93 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kv-controller
+  namespace: kv-requests
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kv-worker
+  namespace: kv-requests
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kv-controller
+  namespace: kv-requests
+rules:
+  - apiGroups: ["kubeverdict.fahrimert.github.io"]
+    resources: ["validationruns"]
+    verbs: ["get", "list", "watch", "update"]
+  - apiGroups: ["kubeverdict.fahrimert.github.io"]
+    resources: ["validationruns/status"]
+    verbs: ["update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kv-controller
+  namespace: kv-requests
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kv-controller
+subjects:
+  - kind: ServiceAccount
+    name: kv-controller
+    namespace: kv-requests
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kv-worker
+  namespace: kv-requests
+rules:
+  - apiGroups: ["kubeverdict.fahrimert.github.io"]
+    resources: ["validationruns"]
+    verbs: ["get", "list"]
+  - apiGroups: ["kubeverdict.fahrimert.github.io"]
+    resources: ["validationruns/status"]
+    verbs: ["update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kv-worker
+  namespace: kv-requests
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kv-worker
+subjects:
+  - kind: ServiceAccount
+    name: kv-worker
+    namespace: kv-requests
+---
+# Both processes check the namespace UID against the launcher's pinned value.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kv-check-namespace
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    resourceNames: ["kv-requests"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kv-check-namespace
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kv-check-namespace
+subjects:
+  - kind: ServiceAccount
+    name: kv-controller
+    namespace: kv-requests
+  - kind: ServiceAccount
+    name: kv-worker
+    namespace: kv-requests

@@ -27,7 +27,7 @@ network=
 target=
 node_id=
 worker_pid=
-controller_pid=
+controller_image=
 
 engine() { timeout 30 docker "$@"; }
 kind() { timeout 240 .tools/bin/kind "$@"; }
@@ -42,13 +42,14 @@ nodes() {
 cleanup() {
     local status=$?
     trap - EXIT
-    if [[ -n "$controller_pid" ]]; then
-        kill -TERM "$controller_pid" 2>/dev/null || true
-        wait "$controller_pid" || true
-    fi
+    trap '' INT TERM
     if [[ -n "$worker_pid" ]]; then
         kill -TERM "$worker_pid" 2>/dev/null || true
         wait "$worker_pid" || true
+    fi
+    if [[ -n "$controller_image" ]]; then
+        [[ $(engine image inspect --format '{{.Id}}' "kube-verdict-controller:$name") == "$controller_image" ]] || exit 1
+        engine image rm "kube-verdict-controller:$name" >/dev/null
     fi
     if [[ -n "$target" ]]; then
         engine rm -f "$target" >/dev/null
@@ -89,7 +90,11 @@ if [[ $mode != control && $mode != api ]]; then
 fi
 existing=$(nodes)
 [[ -z "$existing" ]] || exit 1
+# Defer cancellation until we can prove which node belongs to this run.
+cancelled=0
+trap 'cancelled=1' INT TERM
 network=$(engine network create --label "kube-verdict.run=$name" "$name")
+(( cancelled == 0 )) || exit 130
 kind create cluster --name "$name" --image "$node_image" --kubeconfig "$KUBECONFIG" --wait 120s
 
 # Validate the local node and its API port before making any Kubernetes request.
@@ -97,6 +102,8 @@ candidate=$(engine container inspect --format '{{.Id}}' "$node")
 [[ $(nodes) == "$candidate" ]]
 [[ $(engine container inspect --format '{{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}}' "$candidate") == "$network" ]]
 node_id=$candidate
+trap 'exit 130' INT TERM
+(( cancelled == 0 )) || exit 130
 endpoint=$(engine port "$node_id" 6443/tcp)
 [[ "$endpoint" =~ ^127\.0\.0\.1:[0-9]+$ ]]
 [[ $(k config current-context) == "$context" ]]

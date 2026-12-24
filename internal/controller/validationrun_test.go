@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -62,6 +63,9 @@ func TestReconcileAfterRestart(t *testing.T) {
 		}
 	}
 	step("Pending")
+	if !slices.Contains(r.Finalizers, control.Finalizer) {
+		t.Fatal("request accepted before finalizer registration")
+	}
 	for _, p := range []string{"Running", "Baseline", "Candidate", "Finished"} {
 		r.Status.Worker = finished()
 		if p != "Finished" {
@@ -119,5 +123,90 @@ func TestFailedExperimentKeepsEvidence(t *testing.T) {
 	if r.Status.Phase != "Inconclusive" || r.Status.EvidenceRef != "kv-222222222222" ||
 		!meta.IsStatusConditionTrue(r.Status.Conditions, "CleanupVerified") || r.Status.CandidateB != "INCONCLUSIVE" {
 		t.Fatalf("lost failure evidence: %+v", r.Status)
+	}
+}
+
+func TestDeletionWaitsForVerifiedCleanup(t *testing.T) {
+	ctx := t.Context()
+	scheme := runtime.NewScheme()
+	if err := api.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: control.Namespace, UID: "original"}}
+	for _, tc := range []struct {
+		name   string
+		phase  string
+		worker *api.WorkerObservation
+		hold   bool
+	}{
+		{"pending", "Pending", nil, false},
+		{"claim before phase change", "Pending", &api.WorkerObservation{Stage: "Running", RunID: "kv-111111111111"}, true},
+		{"lost claim", "Running", nil, true},
+		{"error with no proof", "Running", &api.WorkerObservation{Stage: "Error", RunID: "kv-111111111111"}, true},
+		{"premature receipt", "Baseline", &api.WorkerObservation{Stage: "Baseline", RunID: "kv-111111111111", CleanupVerified: true}, true},
+		{"missing id", "Baseline", &api.WorkerObservation{Stage: "Error", CleanupVerified: true}, true},
+		{"cancelled", "Baseline", &api.WorkerObservation{Stage: "Error", RunID: "kv-111111111111", CleanupVerified: true}, false},
+		{"finished", "Evaluating", finished(), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := request()
+			const foreign = "other.example/keep"
+			r.Finalizers = []string{foreign, control.Finalizer}
+			r.Status = api.ValidationRunStatus{ObservedGeneration: 1, Phase: tc.phase, Worker: tc.worker}
+			c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(r).WithObjects(ns, r).Build()
+			if err := c.Delete(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+			key := client.ObjectKeyFromObject(r)
+			for range 2 {
+				rec := Reconciler{Client: c, Reader: c, NamespaceUID: "original"}
+				if _, err := rec.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := c.Get(ctx, key, r); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Contains(r.Finalizers, foreign) || slices.Contains(r.Finalizers, control.Finalizer) != tc.hold {
+				t.Fatalf("unexpected finalizers %v", r.Finalizers)
+			}
+		})
+	}
+}
+
+func TestDeadlineRetainsUnverifiedClaim(t *testing.T) {
+	r := request()
+	r.Status.Phase = "Running"
+	r.Status.Worker = &api.WorkerObservation{Stage: "Running", RunID: "kv-111111111111"}
+	advance(r, time.Now().Add(time.Hour))
+	if r.Status.Phase != "Inconclusive" || r.Status.Worker == nil || !meta.IsStatusConditionPresentAndEqual(r.Status.Conditions, "CleanupVerified", metav1.ConditionUnknown) {
+		t.Fatalf("lost active claim or assumed cleanup: %+v", r.Status)
+	}
+	ctx := t.Context()
+	scheme := runtime.NewScheme()
+	if err := api.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: control.Namespace, UID: "original"}}
+	r.Finalizers = []string{control.Finalizer}
+	r.Status.Worker = finished()
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(r).WithObjects(ns, r).Build()
+	rec := Reconciler{Client: c, Reader: c, NamespaceUID: "original"}
+	key := client.ObjectKeyFromObject(r)
+	if _, err := rec.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(ctx, key, r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Status.Phase != "Inconclusive" || r.Status.CandidateB != "INCONCLUSIVE" || r.Status.Worker != nil ||
+		!meta.IsStatusConditionTrue(r.Status.Conditions, "CleanupVerified") {
+		t.Fatalf("late receipt changed verdicts or lost cleanup: %+v", r.Status)
 	}
 }

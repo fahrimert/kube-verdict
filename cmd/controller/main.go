@@ -17,12 +17,11 @@ import (
 )
 
 func main() {
-	name := flag.String("control-name", "", "verified local Kind control cluster")
 	uid := flag.String("namespace-uid", "", "verified UID of kv-requests")
 	flag.Parse()
 	ctrl.SetLogger(klog.NewKlogr())
 	ctx := ctrl.SetupSignalHandler()
-	conf, scheme, err := control.Connect(ctx, *name, *uid)
+	conf, scheme, err := control.ConnectInCluster(ctx, *uid)
 	if err != nil {
 		fatal(err)
 	}

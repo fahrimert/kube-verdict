@@ -1,15 +1,66 @@
 #!/usr/bin/env bash
-# The harness only submits and observes requests. The two Go processes own status.
-start_controller() {
-    .tools/bin/controller --control-name "$name" --namespace-uid "$1" &
-    controller_pid=$!
+# Sourced after the launcher has verified the disposable Kind control plane.
+install_controller() {
+    local image="kube-verdict-controller:$name"
+    mkdir "$dir/image"
+    cp .tools/bin/controller "$dir/image/controller"
+    engine build --network=none --provenance=false -t "$image" -f build/controller/Dockerfile "$dir/image"
+    controller_image=$(engine image inspect --format '{{.Id}}' "$image")
+    engine image save --platform linux/amd64 -o "$dir/controller.tar" "$image"
+    kind load image-archive --name "$name" "$dir/controller.tar"
+    k label namespace kv-requests pod-security.kubernetes.io/enforce=restricted
+    k create -f config/operator/rbac.yaml
+    sed -e "s/CONTROLLER_IMAGE/$image/" -e "s/NAMESPACE_UID/$1/" config/operator/controller.yaml | k create -f -
+    k -n kv-requests rollout status deployment/kv-controller --timeout=55s
+    # Export only the endpoint and public CA. The worker has no admin fallback.
+    k config view --minify --raw -o json | jq 'del(.users, .contexts[].context.user)' > "$dir/worker.conf"
+    k -n kv-requests create token kv-worker --duration=30m > "$dir/worker.token"
+}
+
+permission() {
+    local account=$1 expected=$2 actual code=0
+    shift 2
+    actual=$(k -n kv-requests auth can-i --as="system:serviceaccount:kv-requests:$account" "$@") || code=$?
+    if [[ $actual != "$expected" || ( $expected == yes && $code != 0 ) || ( $expected == no && $code != 1 ) ]]; then
+        echo "Unexpected permission for $account $*: $actual (exit $code)" >&2
+        return 1
+    fi
+}
+
+test_permissions() {
+    local account
+    for account in kv-controller kv-worker; do
+        permission "$account" yes get namespaces/kv-requests
+        permission "$account" no get namespaces/default
+        permission "$account" yes list "$resource"
+        permission "$account" yes update "$resource" --subresource=status
+        permission "$account" no delete "$resource"
+        permission "$account" no list "$resource" --namespace=default
+        permission "$account" no get secrets
+        permission "$account" no create pods
+        permission "$account" no create rolebindings
+    done
+    permission kv-controller yes watch "$resource"
+    permission kv-controller yes update "$resource"
+    permission kv-worker no update "$resource"
+    permission kv-worker no patch "$resource"
+    echo "Verified controller and worker permissions"
+}
+
+controller_uid() {
+    k -n kv-requests get pod -l app=kv-controller -o json |
+        jq -er 'select((.items | length)==1) | .items[0] |
+            select(.spec.serviceAccountName=="kv-controller" and all(.spec.volumes[]; has("hostPath")|not)) |
+            .metadata.uid'
 }
 
 test_handoff() {
-    local namespace_uid uid id replay remaining
+    local namespace_uid uid id replay pod_uid
     namespace_uid=$(k get namespace kv-requests -o jsonpath='{.metadata.uid}')
-    [[ -n "$namespace_uid" ]]
-    start_controller "$namespace_uid"
+    [[ $namespace_uid =~ ^[0-9a-f-]{36}$ ]]
+    install_controller "$namespace_uid"
+    test_permissions
+    pod_uid=$(controller_uid)
     # A non-default timeout lets us check that the input reaches the runner.
     uid=$(k -n kv-requests create --dry-run=client -f "$sample" -o json |
         jq '.spec.timeoutSeconds=480' |
@@ -22,13 +73,13 @@ test_handoff() {
     id=$(k -n kv-requests get "$resource" demo -o jsonpath='{.status.worker.runID}')
     [[ $id =~ ^kv-[0-9a-f]{12}$ && $id == "$(cat "reports/requests/$uid/run-id")" ]]
     .tools/bin/runner -request-uid "$uid" | jq -e --arg uid "$uid" '.uid==$uid and .phase=="Running"' >/dev/null
-    echo "Restarting controller $controller_pid during $id"
-    kill -TERM "$controller_pid"
-    wait "$controller_pid"
-    controller_pid=
-    start_controller "$namespace_uid"
-    echo "Replacement controller $controller_pid, unchanged worker $worker_pid"
-
+    echo "Restarting controller Pod $pod_uid during $id"
+    k -n kv-requests rollout restart deployment/kv-controller
+    k -n kv-requests rollout status deployment/kv-controller --timeout=55s
+    local replacement
+    replacement=$(controller_uid)
+    [[ $replacement != "$pod_uid" ]]
+    echo "Replacement controller Pod $replacement, unchanged worker $worker_pid"
     # An idle wait is normal during Kind startup. Fail immediately on an API
     # error instead of retrying an arbitrary kubectl error as a timeout.
     local deadline=$((SECONDS + 820)) phase last=
@@ -41,7 +92,7 @@ test_handoff() {
         fi
         [[ $phase != Completed && $phase != Inconclusive ]] || break
         (( SECONDS < deadline )) || { echo "Experiment did not finish" >&2; return 1; }
-        kill -0 "$worker_pid" "$controller_pid"
+        kill -0 "$worker_pid"
         sleep 1
     done
     k -n kv-requests get "$resource" demo
@@ -56,6 +107,14 @@ test_handoff() {
         .candidate_a=="FAIL" and .candidate_b=="PASS"' <<< "$replay" >/dev/null
     jq -e '.cleanup=="VERIFIED" and (.criteria | contains("8m0s for the runner"))' \
         "reports/$id/evidence.json" >/dev/null
+    check_cleanup "$id"
+    echo "Verified one experiment across a controller restart: $replay"
+    k -n kv-requests delete "$resource/demo" --timeout=30s
+    test_cancellation
+}
+
+check_cleanup() {
+    local id=$1 remaining
     [[ ! -e ".tools/$id" ]]
     remaining=$(engine ps -aq --filter "label=io.x-k8s.kind.cluster=$id")
     [[ -z "$remaining" ]]
@@ -63,5 +122,41 @@ test_handoff() {
     [[ -z "$remaining" ]]
     remaining=$(engine network ls -q --filter "label=kube-verdict.run=$id")
     [[ -z "$remaining" ]]
-    echo "Verified one experiment across a controller restart: $replay"
+}
+
+test_cancellation() {
+    local uid id deadline
+    uid=$(k -n kv-requests create -f "$sample" -o jsonpath='{.metadata.uid}')
+    k -n kv-requests wait "$resource/demo" --for=jsonpath='{.status.phase}'=Running --timeout=40s
+    id=$(k -n kv-requests get "$resource/demo" -o jsonpath='{.status.worker.runID}')
+    [[ $id =~ ^kv-[0-9a-f]{12}$ && $id == "$(cat "reports/requests/$uid/run-id")" ]]
+    # Keep the finalizer observable even after a fast teardown.
+    k -n kv-requests scale deployment/kv-controller --replicas=0
+    k -n kv-requests wait --for=delete pod -l app=kv-controller --timeout=45s
+    deadline=$((SECONDS + 180))
+    until [[ -s ".tools/$id/kubeconfig" ]]; do
+        (( SECONDS < deadline )) || return 1
+        sleep 1
+    done
+    echo "Deleting active request $uid during $id"
+    k -n kv-requests delete "$resource/demo" --wait=false
+    deadline=$((SECONDS + 300))
+    while true; do
+        local stage
+        stage=$(k -n kv-requests get "$resource/demo" -o json | jq -er --arg uid "$uid" --arg id "$id" '
+            select(.metadata.uid==$uid and .metadata.deletionTimestamp!=null and
+                (.metadata.finalizers | index("kubeverdict.fahrimert.github.io/cleanup"))!=null and
+                .status.worker.runID==$id) |
+            if .status.worker.cleanupVerified==true and .status.worker.stage=="Error" then "cleaned" else "waiting" end')
+        [[ $stage != cleaned ]] || break
+        (( SECONDS < deadline )) || return 1
+        sleep 1
+    done
+    jq -e --arg id "$id" '.run_id==$id and .cleanup=="VERIFIED" and
+        .scenarios[1].verdict=="INCONCLUSIVE" and .scenarios[2].verdict=="INCONCLUSIVE"' \
+        "reports/$id/evidence.json" >/dev/null
+    check_cleanup "$id"
+    k -n kv-requests scale deployment/kv-controller --replicas=1
+    k -n kv-requests wait --for=delete "$resource/demo" --timeout=55s
+    echo "Verified cancellation, cleanup and finalizer release after restart for $id"
 }

@@ -35,7 +35,7 @@ func TestWorkerTimeoutPreservesReport(t *testing.T) {
 func pending() *api.ValidationRun {
 	timeout := int32(480)
 	return &api.ValidationRun{
-		ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: control.Namespace, Generation: 1, UID: "original"},
+		ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: control.Namespace, Generation: 1, UID: "original", Finalizers: []string{control.Finalizer}},
 		Spec:       api.ValidationRunSpec{Experiment: "readonly-demo", SandboxRef: "local-kind", TimeoutSeconds: &timeout},
 		Status:     api.ValidationRunStatus{Phase: "Pending", ObservedGeneration: 1},
 	}
@@ -46,6 +46,7 @@ func TestWorkerGate(t *testing.T) {
 		t.Fatal("rejected accepted request")
 	}
 	for name, mutate := range map[string]func(*api.ValidationRun){
+		"unprotected":         func(r *api.ValidationRun) { r.Finalizers = nil },
 		"not reconciled":      func(r *api.ValidationRun) { r.Status = api.ValidationRunStatus{} },
 		"deleting":            func(r *api.ValidationRun) { now := metav1.Now(); r.DeletionTimestamp = &now },
 		"other namespace":     func(r *api.ValidationRun) { r.Namespace = "foreign" },
@@ -94,5 +95,47 @@ func TestPublishFencesWorker(t *testing.T) {
 	}
 	if saved.Status.Phase != "Pending" || saved.Status.Worker == nil || *saved.Status.Worker != running {
 		t.Fatalf("unexpected status: %+v", saved.Status)
+	}
+}
+
+func TestDeleteOnlyAcceptsCleanupForTheActiveClaim(t *testing.T) {
+	ctx := t.Context()
+	scheme := runtime.NewScheme()
+	if err := api.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	run := pending()
+	run.Status.Worker = &api.WorkerObservation{RunID: "kv-123456abcdef", Stage: "Running"}
+	// Reproduce the generation bump observed on a real Kind API server.
+	deleting := run.DeepCopy()
+	now := metav1.Now()
+	deleting.DeletionTimestamp = &now
+	deleting.Generation++
+	w := worker{Client: fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(run).WithObjects(deleting).Build()}
+	for _, msg := range []api.WorkerObservation{
+		{RunID: "kv-123456abcdef", Stage: "Running", CleanupVerified: true},
+		{RunID: "kv-000000000000", Stage: "Error", CleanupVerified: true},
+		{RunID: "kv-123456abcdef", Stage: "Error"},
+	} {
+		if err := w.publish(ctx, run, msg); !errors.Is(err, errStale) {
+			t.Fatalf("unexpected deletion update %+v: %v", msg, err)
+		}
+	}
+	receipt := api.WorkerObservation{RunID: "kv-123456abcdef", Stage: "Finished", CleanupVerified: true, CandidateB: "PASS"}
+	changed := run.DeepCopy()
+	*changed.Spec.TimeoutSeconds = 120
+	if err := w.publish(ctx, changed, receipt); !errors.Is(err, errStale) {
+		t.Fatalf("accepted changed spec: %v", err)
+	}
+	if err := w.publish(ctx, run, receipt); err != nil {
+		t.Fatal(err)
+	}
+	var current api.ValidationRun
+	if err := w.Get(ctx, client.ObjectKeyFromObject(run), &current); err != nil {
+		t.Fatal(err)
+	}
+	got := current.Status.Worker
+	if got == nil || got.Stage != "Error" || !got.CleanupVerified || got.CandidateB != "" || got.RunID != receipt.RunID {
+		t.Fatalf("expected only the cleanup receipt, got %+v", got)
 	}
 }

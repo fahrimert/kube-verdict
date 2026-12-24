@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,7 +52,7 @@ func serve(ctx context.Context, name, uid string) error {
 }
 
 func accepted(run *api.ValidationRun) bool {
-	if run.DeletionTimestamp != nil || run.Status.ObservedGeneration != run.Generation {
+	if run.DeletionTimestamp != nil || run.Status.ObservedGeneration != run.Generation || !slices.Contains(run.Finalizers, control.Finalizer) {
 		return false
 	}
 	if _, ok := control.Timeout(run); !ok {
@@ -107,20 +109,42 @@ func (w worker) poll(ctx context.Context) error {
 
 var errStale = errors.New("request deleted, replaced or no longer active")
 
+func (w worker) current(ctx context.Context, run *api.ValidationRun) (*api.ValidationRun, error) {
+	var current api.ValidationRun
+	if err := w.Get(ctx, client.ObjectKeyFromObject(run), &current); err != nil {
+		return nil, err
+	}
+	// The API server can increment generation when marking a CR for
+	// deletion. Only the original immutable spec may receive a cleanup ack.
+	deleting := current.DeletionTimestamp != nil && current.Generation == run.Generation+1
+	if current.UID != run.UID || (current.Generation != run.Generation && !deleting) ||
+		!reflect.DeepEqual(current.Spec, run.Spec) || !slices.Contains(current.Finalizers, control.Finalizer) {
+		return nil, errStale
+	}
+	return &current, nil
+}
+
 func (w worker) publish(ctx context.Context, run *api.ValidationRun, obs api.WorkerObservation) error {
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		var current api.ValidationRun
-		if err := w.Get(ctx, client.ObjectKeyFromObject(run), &current); err != nil {
+		current, err := w.current(ctx, run)
+		if err != nil {
 			return err
 		}
-		if current.UID != run.UID || current.Generation != run.Generation || !accepted(&current) {
+		old := current.Status.Worker
+		if old != nil && old.RunID != "" && old.RunID != obs.RunID {
 			return errStale
 		}
-		if old := current.Status.Worker; old != nil && obs.RunID != "" && old.RunID != obs.RunID {
-			return errStale
+		if !accepted(current) {
+			// After deletion or expiry only acknowledge teardown of the same claim.
+			if (current.DeletionTimestamp == nil && current.Status.Phase != "Inconclusive") ||
+				old == nil || old.RunID == "" || old.CleanupVerified || !obs.CleanupVerified ||
+				(obs.Stage != "Error" && obs.Stage != "Finished") {
+				return errStale
+			}
+			obs = api.WorkerObservation{Stage: "Error", RunID: obs.RunID, CleanupVerified: true}
 		}
 		current.Status.Worker = &obs
-		return w.Status().Update(ctx, &current)
+		return w.Status().Update(ctx, current)
 	})
 }
 
@@ -150,6 +174,13 @@ func (w worker) execute(ctx context.Context, run *api.ValidationRun, id string, 
 			completed := <-done
 			return completed.report, completed.err
 		case <-ticker.C:
+			// Deletion must interrupt even a long step with no progress changes.
+			current, err := w.current(ctx, run)
+			if err != nil || !accepted(current) || current.Status.Worker == nil || current.Status.Worker.RunID != id {
+				cancel()
+				completed := <-done
+				return completed.report, completed.err
+			}
 			// Observe the phase written only by the trusted sandbox script.
 			data, _ := os.ReadFile(filepath.Join(".tools", id, "phase"))
 			next := progress

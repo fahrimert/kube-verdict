@@ -20,26 +20,27 @@ import (
 )
 
 const Namespace = "kv-requests"
+const Finalizer = "kubeverdict.fahrimert.github.io/cleanup"
 
 var controlName = regexp.MustCompile(`^kv-[0-9a-f]{8}-[0-9a-f]{3}$`)
 
-// Connect never consults the user's default kubeconfig or an ambient context.
+// Connect uses only the local worker token and the verified Kind endpoint.
 // The test launcher supplies the namespace UID after verifying the node and API.
 func Connect(ctx context.Context, name, namespaceUID string) (*rest.Config, *runtime.Scheme, error) {
 	if !controlName.MatchString(name) || namespaceUID == "" {
 		return nil, nil, errors.New("explicit local control cluster and namespace UID required")
 	}
-	cfg, err := clientcmd.LoadFromFile(filepath.Join(".tools", name, "kubeconfig"))
+	cfg, err := clientcmd.LoadFromFile(filepath.Join(".tools", name, "worker.conf"))
 	if err != nil {
 		return nil, nil, err
 	}
 	key := "kind-" + name
 	selected := cfg.Contexts[key]
-	if cfg.CurrentContext != key || selected == nil || selected.Cluster != key || selected.AuthInfo != key {
+	if cfg.CurrentContext != key || selected == nil || selected.Cluster != key || selected.AuthInfo != "" || len(cfg.AuthInfos) != 0 {
 		return nil, nil, errors.New("unexpected control context")
 	}
-	cluster, user := cfg.Clusters[key], cfg.AuthInfos[key]
-	if cluster == nil || user == nil || len(cluster.CertificateAuthorityData) == 0 || len(user.ClientCertificateData) == 0 || len(user.ClientKeyData) == 0 {
+	cluster := cfg.Clusters[key]
+	if cluster == nil || len(cluster.CertificateAuthorityData) == 0 {
 		return nil, nil, errors.New("missing local control certificates")
 	}
 	u, err := url.Parse(cluster.Server)
@@ -47,7 +48,24 @@ func Connect(ctx context.Context, name, namespaceUID string) (*rest.Config, *run
 		return nil, nil, errors.New("expected a loopback control API")
 	}
 	conf := &rest.Config{Host: cluster.Server, Proxy: func(*http.Request) (*url.URL, error) { return nil, nil },
-		TLSClientConfig: rest.TLSClientConfig{CAData: cluster.CertificateAuthorityData, CertData: user.ClientCertificateData, KeyData: user.ClientKeyData}}
+		BearerTokenFile: filepath.Join(".tools", name, "worker.token"),
+		TLSClientConfig: rest.TLSClientConfig{CAData: cluster.CertificateAuthorityData}}
+	return verified(ctx, conf, namespaceUID)
+}
+
+// ConnectInCluster uses the controller Pod's projected ServiceAccount token.
+func ConnectInCluster(ctx context.Context, namespaceUID string) (*rest.Config, *runtime.Scheme, error) {
+	if namespaceUID == "" {
+		return nil, nil, errors.New("expected an explicit namespace UID")
+	}
+	conf, err := rest.InClusterConfig()
+	if err != nil {
+		return nil, nil, err
+	}
+	return verified(ctx, conf, namespaceUID)
+}
+
+func verified(ctx context.Context, conf *rest.Config, namespaceUID string) (*rest.Config, *runtime.Scheme, error) {
 	scheme := runtime.NewScheme()
 	if err := corev1.AddToScheme(scheme); err != nil {
 		return nil, nil, err

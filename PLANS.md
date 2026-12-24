@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 24 Aralık 2026 — M2.3 tamamlandı. Yerel controller ve çalıştırıcı, ValidationRun oluşturulduğunda deneyi otomatik yürütüyor. İki canlı deneyde controller yeniden başlatıldı ve aynı deneye ait sonuç kaydedildi. Cluster içine kurulum ve kısıtlı yetkiler M2.4 kapsamında.
+**Durum** 24 Aralık 2026 — M2.4 tamamlandı. Controller yönetim cluster'ında çalışıyor. İki süreç ayrı Kubernetes yetkileri kullanıyor. Çalışan bir deneyin iptali ve doğrulanmış temizlik sonrası isteğin silinmesi yerel Kind ortamında sınandı.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -294,11 +294,31 @@ Yerel Go testleri, yarış denetimi, `go vet`, `go mod tidy -diff`, derleme, bi�
 
 İki `make test-handoff` çalıştırmasında aynı deney kimliği korundu. Çalıştırıcı çalışmaya devam etti. Her iki raporda istekteki 480 saniyelik sınır ve doğrulanmış temizlik görüldü. Yerel testlerde yanlış namespace veya deney kimliği, süresi dolan istek, eksik kanıt ve temizlik belirsizliği sınandı. `make test-api` ile şema kontrolleri geçti. Beş geçici ortamın Docker kaynaklarının ve dizinlerinin kaldırıldığı doğrulandı. Go testleri, yarış denetimi, derleme, biçim, modül, `go vet` ve `make verify-api` kontrolleri geçti.
 
-**Sınırlar** İki süreç de yerel makinede ve yalnızca testin ürettiği geçici yönetim kimlik bilgileriyle çalışıyor. Bu aşamada `/status` yazabilen süreçlere güveniliyor. Çalıştırıcı kapanırsa yarım Pod kontrolü kaldığı yerden sürdürülmez. İsteğin silinmesi henüz güvenilir bir iptal mekanizması değildir. [Çalıştırma rehberi](test/operator/README.md) kontrolleri ve sınırları açıklar.
+**M2.3 sınırları** İki süreç de yerel makinede ve yalnızca testin ürettiği geçici yönetim kimlik bilgileriyle çalışıyordu. Bu aşamada `/status` yazabilen süreçlere güveniliyor. Çalıştırıcı kapanırsa yarım Pod kontrolü kaldığı yerden sürdürülmez. İsteğin silinmesi henüz güvenilir bir iptal mekanizması değildir. [Çalıştırma rehberi](test/operator/README.md) kontrolleri ve sınırları açıklar.
+
+#### M2.4 — Cluster içi kurulum, sınırlı yetkiler ve iptal (tamamlandı)
+
+[Controller Deployment](config/operator/controller.yaml) geçici yönetim cluster'ında tek Pod olarak çalışır. Pod salt okunur dosya sistemiyle ve root olmayan kullanıcıyla başlar. Docker soketi ve ana makine dizinleri Pod'a bağlanmaz. Yerel çalıştırıcı Docker üzerinden deney cluster'ını yönetir.
+
+[İki ayrı ServiceAccount](config/operator/rbac.yaml) yalnızca `kv-requests` içindeki istekler ve bu namespace'in kimlik kontrolü için yetkilendirildi. Controller isteği izleyip finalizer için güncelleyebilir. Yerel çalıştırıcıya 30 dakikalık token istenir. Bu hesap istekleri okuyup durumlarını yazabilir. Her iki hesabın da Secret okuma, Pod oluşturma, başka namespace'te istek listeleme ve istek silme yetkileri canlı testte reddedildi.
+
+Controller, iş kabul edilmeden önce `kubeverdict.fahrimert.github.io/cleanup` finalizer'ını ekler. Çalıştırıcı ortamı kurmadan önce deney kimliğini yazar. Başlamamış bir istek hemen silinebilir. Çalışan isteğin silinmesi deneyi iptal eder. Temizlik doğrulanmazsa kayıt inceleme için kalır. Controller yalnızca kendi finalizer'ını kaldırır.
+
+İlk canlı iptal denemesinde ortam temizlendi ancak Kubernetes silme sırasında `generation` değerini 1'den 2'ye çıkardığı için çalıştırıcı onayı yazamadı. Bu artış yalnızca silme sırasında aynı UID, deney kimliği ve değişmemiş spec için kabul ediliyor. İptalde karar yayımlanmıyor. Bu durum ve sonradan gelen temizlik onayının kararı değiştirmemesi otomatik testlere eklendi.
+
+Düzeltmeden sonra `make test-handoff` yönetim ortamı `kv-29921c49-06e` üzerinde geçti.
+
+| Deney | Canlı kontrol | Sonuç |
+|---|---|---|
+| `kv-76568feb0551` | Controller Pod'u değiştirildi | Aynı deney tamamlandı. A FAIL, B PASS, temizlik VERIFIED |
+| `kv-e5a1054a3aa0` | Controller kapalıyken aktif istek silindi | A ve B INCONCLUSIVE, temizlik VERIFIED. Controller geri dönünce istek silindi |
+
+`make test-api`, `make verify-api`, Go testleri, yarış denetimi, derleme, `go vet`, modül, biçim ve Bash sözdizimi kontrolleri geçti. İlk deneme dahil yedi geçici ortamın node, hedef container, ağ, geçici imaj etiketi ve çalışma dizinlerinin kaldırıldığı ayrıca doğrulandı.
+
+**Sınırlar** Yerel makineye ve `/status` yazabilen iki sürece güveniliyor. Çalıştırıcı temizlik onayını iletmeden kapanırsa silme beklemede kalabilir. Kaynakların sahipliği ve yerel kayıt incelenmeden zorla temizlik yapılmaz. [Test rehberi](test/operator/README.md) bu sınırları ve tekrar adımlarını içerir.
 
 #### Kalan adımlar
 
-- [ ] M2.4 — Kurulum, sınırlı yetkiler ve temizleme davranışı.
 - [ ] M2.5 — Gerçek operatörle yeniden başlatma ve uçtan uca testler, README.
 
 **Kabul kontrolleri**
@@ -307,7 +327,8 @@ Yerel Go testleri, yarış denetimi, `go vet`, `go mod tidy -diff`, derleme, bi�
 - [x] Kubebuilder ile namespace kapsamlı `ValidationRun` CRD'si oluşturuldu.
 - [x] Deney girdisi, süre sınırı ve ortam profili ile aşama, koşullar, kararlar ve kanıt referansı şemada doğrulandı.
 - [x] Pending → Running → Baseline → Candidate → Evaluating → terminal sonuç akışı ve ayrı temizlik koşulu eklendi.
-- [ ] Deneme kimliği, idempotency, retry/timeout, yarım kalan çalışmanın yeniden başlatılması ve finalizer/temizlik planı.
+- [x] Deney kimliği, tekrarlı istek, süre sınırı, controller yeniden başlatma ve silme sırasında finalizer ile temizlik sınandı.
+- [ ] M2.5'te çalıştırıcı kesintisi ve tekrar deneme sınırlarını uçtan uca doğrula.
 - [x] İlk doğrulama çekirdeği ValidationRun üzerinden tetiklendi. Controller shell veya Docker çağrısı yapmıyor.
 
 **Çıkış kriteri:** Bir CR oluşturarak aynı başarısız ve başarılı deneyler tekrar edilebiliyor; controller restart/reconcile durumunda çift deney oluşturmuyor; testler ve `kubectl get/describe` ile sonuç görülebiliyor.
@@ -341,7 +362,6 @@ Yerel Go testleri, yarış denetimi, `go vet`, `go mod tidy -diff`, derleme, bi�
 
 ## 5. Açık kararlar
 
-- M2.4'te cluster içi kurulum, controller ve yerel çalıştırıcı için ayrı yetkiler, silme sırasında finalizer ve kesintiden sonra temizlik davranışını belirle.
 - AI sağlayıcısı, retry limitleri, performans threshold'ları: ilgili aşamada seçilecek.
 
 ## 6. İlerleme ve karar kaydı
@@ -364,5 +384,6 @@ Yerel Go testleri, yarış denetimi, `go vet`, `go mod tidy -diff`, derleme, bi�
 | 2026-12-23 | M2.1 tamamlandı | İki ayrı Kind ortamında aynı istek üç kez iletildi. Tek deney çalıştı ve sonuç yönetim ortamından doğrulandı. İki ortam da kaldırıldı. |
 | 2026-12-24 | M2.2 tamamlandı | ConfigMap yerine ValidationRun kullanıldı. Şema kontrolleri ve iki cluster ile gerçek deney geçti. |
 | 2026-12-24 | M2.3 tamamlandı | Yerel controller isteği otomatik izledi. İki canlı deneyde controller yeniden başladı ve çalışan deneyi çoğaltmadan sonucu yazdı. |
+| 2026-12-24 | M2.4 tamamlandı | Controller Pod olarak kuruldu. Ayrı RBAC hesapları, Pod değişimi ve aktif deney iptalinden sonra temizlik doğrulandı. |
 
-**Sıradaki adım** M2.4 kapsamında controller'ı yönetim cluster'ına kur, iki sürecin yetkilerini sınırla ve silme sırasında temizliği doğrula.
+**Sıradaki adım** M2.5 kapsamında operatörün uçtan uca testlerini kesinti ve tekrarlı istek senaryolarıyla tamamla. Kurulum, demo ve kurtarma adımlarını README'de anlat.
