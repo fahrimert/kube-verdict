@@ -77,7 +77,7 @@ trap 'exit 130' INT TERM
 
 echo "Local sandbox: $name"
 engine image inspect --format '{{.Id}}' "$node_image"
-if [[ $mode != control ]]; then
+if [[ $mode != control && $mode != api ]]; then
     demo_id=$(engine image inspect --format '{{.Id}}' kube-verdict-demo:local)
     # Kind imports every platform in an archive. Only export locally present amd64 layers.
     engine image save --platform linux/amd64 -o "$dir/probes.tar" kube-verdict-demo:local alpine:3.21
@@ -99,9 +99,15 @@ endpoint=$(engine port "$node_id" 6443/tcp)
 [[ $(k get nodes -o name) == "node/$node" ]]
 echo "Verified $context at $endpoint"
 
-if [[ $mode == control ]]; then
-    source test/operator/handoff.sh
-    test_handoff
+if [[ $mode == control || $mode == api ]]; then
+    source test/operator/api.sh
+    setup_api
+    if [[ $mode == api ]]; then
+        test_api
+    else
+        source test/operator/handoff.sh
+        test_handoff
+    fi
     exit 0
 fi
 

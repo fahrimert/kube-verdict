@@ -7,18 +7,26 @@ SHELL := /bin/bash
 GO_VERSION := 1.27.5
 KIND_VERSION := v0.33.0
 KUBECTL_VERSION := v1.36.8
+KUBEBUILDER_VERSION := v4.15.0
+CONTROLLER_GEN_VERSION := v0.21.0
+KUBEBUILDER_SHA := 9632ba818c35e10d9664f19090972ee5d667bdffbf4b83c34e8374c5e846afa2
+CONTROLLER_GEN_SHA := 3ec7994b7a41515a7ad8aef8e517429c0a78060df59d5587ac8662db6a8b035f
 GO_SHA := 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
 KIND_SHA := aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
 KUBECTL_SHA := ce77dd448bc306a1dee7b5913fa805b2dd1d6039340b8032b17be1b1c0c79f4d
 
 export GOTOOLCHAIN := local
 export GOCACHE := $(CURDIR)/.tools/go-build
+export GOMODCACHE := $(CURDIR)/.tools/go-mod
+export PATH := $(CURDIR)/.tools/go/bin:$(PATH)
 GO := .tools/go/bin/go
 KIND := .tools/bin/kind
 KUBECTL := .tools/bin/kubectl
+KUBEBUILDER := .tools/bin/kubebuilder
+CONTROLLER_GEN := .tools/bin/controller-gen
 DEMO_IMAGE := kube-verdict-demo:local
 
-.PHONY: help tools prerequisites install-tools verify-tools versions doctor run test test-verdict image test-image test-sandbox test-patches validate runner test-e2e test-handoff
+.PHONY: help tools prerequisites install-tools verify-tools versions doctor run test test-verdict image test-image test-sandbox test-patches validate runner test-e2e test-handoff generate verify-api test-api
 
 help:
 	@printf '%s\n' \
@@ -35,7 +43,24 @@ help:
 	  'make validate      Evaluate live demo patches in a disposable Kind cluster' \
 	  'make test-patches  Check that the demo reproduces A=FAIL and B=PASS' \
 	  'make test-e2e      Compare two fresh Kind runs and test an unhealthy baseline' \
+	  'make generate      Regenerate the ValidationRun CRD and Go deep copies' \
+	  'make verify-api    Check generated files without modifying them' \
+	  'make test-api      Validate the API in a disposable Kind cluster' \
 	  'make test-handoff  Test request replay with separate control and experiment clusters'
+
+generate: verify-tools
+	$(CONTROLLER_GEN) object crd paths=./api/... output:crd:dir=config/crd/bases
+
+verify-api: verify-tools
+	@stage=$$(mktemp -d .tools/api.XXXXXXXX)
+	trap 'rm -rf -- "$$stage"' EXIT
+	$(CONTROLLER_GEN) object crd paths=./api/... output:dir="$$stage"
+	diff -u api/v1alpha1/zz_generated.deepcopy.go "$$stage/zz_generated.deepcopy.go"
+	diff -u config/crd/bases/kubeverdict.fahrimert.github.io_validationruns.yaml "$$stage/kubeverdict.fahrimert.github.io_validationruns.yaml"
+
+test-api: verify-api
+	@command -v jq >/dev/null
+	timeout 600 bash test/sandbox/run.sh api
 
 run:
 	$(GO) run ./cmd/demo-app
@@ -65,7 +90,7 @@ validate test-patches: runner
 test-e2e: runner
 	bash test/e2e/run.sh
 
-test-handoff: runner
+test-handoff: runner verify-api
 	timeout 1200 bash test/sandbox/run.sh control
 
 prerequisites:
@@ -100,6 +125,8 @@ install-tools: prerequisites
 	}
 	install_cli kind "https://github.com/kubernetes-sigs/kind/releases/download/$(KIND_VERSION)/kind-linux-amd64" "$(KIND_SHA)"
 	install_cli kubectl "https://dl.k8s.io/release/$(KUBECTL_VERSION)/bin/linux/amd64/kubectl" "$(KUBECTL_SHA)"
+	install_cli kubebuilder "https://github.com/kubernetes-sigs/kubebuilder/releases/download/$(KUBEBUILDER_VERSION)/kubebuilder_linux_amd64" "$(KUBEBUILDER_SHA)"
+	install_cli controller-gen "https://github.com/kubernetes-sigs/controller-tools/releases/download/$(CONTROLLER_GEN_VERSION)/controller-gen-linux-amd64" "$(CONTROLLER_GEN_SHA)"
 
 # Share the same offline checks after installation and on demand.
 tools: install-tools
@@ -110,6 +137,7 @@ tools verify-tools:
 	  exit 1
 	}
 	printf '%s  %s\n' "$(KIND_SHA)" "$(KIND)" "$(KUBECTL_SHA)" "$(KUBECTL)" | sha256sum --check
+	printf '%s  %s\n' "$(KUBEBUILDER_SHA)" "$(KUBEBUILDER)" "$(CONTROLLER_GEN_SHA)" "$(CONTROLLER_GEN)" | sha256sum --check
 	$(GO) version | grep -Fx 'go version go$(GO_VERSION) linux/amd64' || {
 	  echo 'Expected Go $(GO_VERSION). Move .tools/go aside and run make tools.' >&2
 	  exit 1
@@ -121,6 +149,8 @@ versions:
 	@$(GO) version
 	$(KIND) version
 	$(KUBECTL) version --client --kubeconfig=/dev/null
+	$(KUBEBUILDER) version
+	$(CONTROLLER_GEN) --version
 
 doctor: prerequisites verify-tools
 	@docker --version

@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 23 Aralık 2026 — M2.1 tamamlandı. Yönetim isteğini ayrı bir deney ortamında tek kez çalıştırıp sonucunu geri okuma akışı sınandı. Operatör ve CRD henüz yok.
+**Durum** 24 Aralık 2026 — M2.2 tamamlandı. Kubernetes'te `ValidationRun` isteği tanımlandı ve gerçek deney sonuçları aynı kayıttan okundu. İsteği izleyip deneyi başlatacak controller henüz yazılmadı.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -269,9 +269,20 @@ Yerel Go testleri, yarış denetimi, `go vet`, `go mod tidy -diff`, derleme, bi�
 
 **Kontroller** `make test`, `go test -race`, `go vet`, `go mod tidy -diff`, derleme, biçim ve Bash sözdizimi kontrolleri geçti. Değişmiş rapor ve eksik istek kaydı sınandı. `make test-e2e` tekrarında iki sağlıklı başlangıçta A için FAIL, B için PASS üretildi. Sağlıksız başlangıçta iki aday da INCONCLUSIVE kaldı. Yönetim ortamı dahil beş geçici ortamın temizliği doğrulandı.
 
+#### M2.2 — ValidationRun API ve şema doğrulaması (tamamlandı)
+
+[Örnek istek](config/samples/kubeverdict_v1alpha1_validationrun.yaml) bir namespace içinde `kubeverdict.fahrimert.github.io/v1alpha1` grubuyla oluşturulur. [Go tiplerinden](api/v1alpha1/validationrun_types.go) üretilen [CRD](config/crd/bases/kubeverdict.fahrimert.github.io_validationruns.yaml) isteği ve sonuçları ayırır.
+
+- `spec` yalnızca `readonly-demo` deneyini ve `local-kind` profilini kabul eder. Süre sınırı 60–600 saniye, varsayılan 600 saniyedir. İstek oluşturulduktan sonra ayarları değiştirilemez.
+- `status` deneyin aşamasını, gözlenen nesil numarasını, koşulları, iki yama kararını ve yerel rapor kimliğini taşır. `Completed` için iki kesin karar ve rapor kimliği gerekir. `Inconclusive` durumunda iki karar da `INCONCLUSIVE` olmalıdır.
+- [Kubebuilder v4.15.0](https://github.com/kubernetes-sigs/kubebuilder/releases/tag/v4.15.0) ve controller-gen v0.21.0 proje dizinine SHA-256 doğrulamasıyla kuruldu. API modülü k8s.io/apimachinery v0.36.0 kullanıyor. M2.3 için aynı iskeletin controller-runtime v0.24.1 sürümü seçildi. Bu bağımlılık controller eklenirken alınacak.
+
+**Testler** `make test-api` geçici `kv-d1d850d8-d0b` ortamında 11 geçersiz işlemi reddetti. Sunucu eksik süreyi 600 saniyeye tamamladı ve oluşturma isteğiyle gönderilen sahte sonucu saklamadı. `make test-handoff` yönetim ortamı `kv-763e8a02-e27` üzerinde gerçek bir ValidationRun oluşturdu. Tek deney `kv-29b50e2d3d99` için önce Running, sonra Completed ve A için FAIL, B için PASS okundu. Üç ortam temizlendi. Go testleri, yarış denetimi, derleme, biçim, Bash sözdizimi, `go vet`, modül kontrolleri ve `make verify-api` geçti.
+
+**Sınır** [Test betiği](test/operator/README.md) şimdilik yalnızca 600 saniyelik örneği çalıştırır ve sonucu `/status` üzerinden yazar. CRD tek başına deney başlatmaz. İstekleri otomatik izleme ve süreyi çalıştırıcıya aktarma M2.3'te, durum yazma yetkileri M2.4'te ele alınacak.
+
 #### Kalan adımlar
 
-- [ ] M2.2 — `ValidationRun` API ve CRD tasarımı, şema doğrulaması.
 - [ ] M2.3 — Controller, durum geçişleri ve yerel çalıştırıcıyla iletişim. Uzun deneyler reconcile döngüsünü bekletmeyecek.
 - [ ] M2.4 — Kurulum, sınırlı yetkiler ve temizleme davranışı.
 - [ ] M2.5 — Gerçek operatörle yeniden başlatma ve uçtan uca testler, README.
@@ -279,8 +290,8 @@ Yerel Go testleri, yarış denetimi, `go vet`, `go mod tidy -diff`, derleme, bi�
 **Kabul kontrolleri**
 
 - [x] Yerel çalıştırıcı aynı UID ile devam eden veya tamamlanan deneyi iki kez başlatmıyor.
-- [ ] Kubebuilder ile onaylı module/API group ve bir CRD (ör. `ValidationRun`) oluştur; henüz API adı kesin değil.
-- [ ] Spec'te deney girdisi, timeout ve sandbox referansı; status'ta phase, conditions, verdict ve evidence referansı.
+- [x] Kubebuilder ile namespace kapsamlı `ValidationRun` CRD'si oluşturuldu.
+- [x] Deney girdisi, süre sınırı ve ortam profili ile aşama, koşullar, kararlar ve kanıt referansı şemada doğrulandı.
 - [ ] Reconciliation durumları: Pending → Baseline → Candidate → Evaluating → terminal sonuç; temizleme ayrıca güvenilir biçimde izlenir.
 - [ ] Deneme kimliği, idempotency, retry/timeout, yarım kalan çalışmanın yeniden başlatılması ve finalizer/temizlik planı.
 - [ ] İlk doğrulama çekirdeğini operatör üzerinden tetikle. Gereksiz ayrı servis oluşturma; shell/Docker yetkisini controller'a verme.
@@ -316,7 +327,7 @@ Yerel Go testleri, yarış denetimi, `go vet`, `go mod tidy -diff`, derleme, bi�
 
 ## 5. Açık kararlar
 
-- M2.2'de Kubebuilder ve controller-runtime sürümlerini, API group'u, CRD adını (`ValidationRun` önerisi), spec ve status sözleşmesini netleştir. M2.3'te yerel çalıştırıcının istekleri nasıl alacağını ve yetkilerini belirle.
+- M2.3'te controller ile yerel çalıştırıcı arasındaki iş paylaşımını, süre aktarımını ve kesintiden sonra toparlanmayı belirle.
 - AI sağlayıcısı, retry limitleri, performans threshold'ları: ilgili aşamada seçilecek.
 
 ## 6. İlerleme ve karar kaydı
@@ -337,5 +348,6 @@ Yerel Go testleri, yarış denetimi, `go vet`, `go mod tidy -diff`, derleme, bi�
 | 2026-12-23 | M1.9 tamamlandı | İki yerel Kind deneyinde kararlar ve temizlik durumu JSON ve Markdown dosyalarına kaydedildi. İki denemede de A için FAIL, B için PASS ve temizlik için VERIFIED görüldü. |
 | 2026-12-23 | M1.10 ve M1 tamamlandı | `make test-e2e` iki karşılaştırmayı, sağlıksız başlangıç senaryosunu ve üç ortamın temizliğini doğruladı. |
 | 2026-12-23 | M2.1 tamamlandı | İki ayrı Kind ortamında aynı istek üç kez iletildi. Tek deney çalıştı ve sonuç yönetim ortamından doğrulandı. İki ortam da kaldırıldı. |
+| 2026-12-24 | M2.2 tamamlandı | ConfigMap yerine ValidationRun kullanıldı. Şema kontrolleri ve iki cluster ile gerçek deney geçti. |
 
-**Sıradaki adım** M2.2 kapsamında Kubernetes'e deney isteği vermek için kullanılacak `ValidationRun` kaydının alanlarını ve doğrulama kurallarını belirle.
+**Sıradaki adım** M2.3 kapsamında ValidationRun isteklerini otomatik izleyen controller'ı ve yerel çalıştırıcıyla iletişimini geliştir.

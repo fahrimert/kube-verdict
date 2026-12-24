@@ -1,0 +1,8 @@
+apiVersion: kubeverdict.fahrimert.github.io/v1alpha1
+kind: ValidationRun
+metadata:
+  name: demo
+spec:
+  experiment: readonly-demo
+  sandboxRef: local-kind
+  timeoutSeconds: 600
