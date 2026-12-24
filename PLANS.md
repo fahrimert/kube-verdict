@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 24 Aralık 2026 — M2.2 tamamlandı. Kubernetes'te `ValidationRun` isteği tanımlandı ve gerçek deney sonuçları aynı kayıttan okundu. İsteği izleyip deneyi başlatacak controller henüz yazılmadı.
+**Durum** 24 Aralık 2026 — M2.3 tamamlandı. Yerel controller ve çalıştırıcı, ValidationRun oluşturulduğunda deneyi otomatik yürütüyor. İki canlı deneyde controller yeniden başlatıldı ve aynı deneye ait sonuç kaydedildi. Cluster içine kurulum ve kısıtlı yetkiler M2.4 kapsamında.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -279,11 +279,25 @@ Yerel Go testleri, yarış denetimi, `go vet`, `go mod tidy -diff`, derleme, bi�
 
 **Testler** `make test-api` geçici `kv-d1d850d8-d0b` ortamında 11 geçersiz işlemi reddetti. Sunucu eksik süreyi 600 saniyeye tamamladı ve oluşturma isteğiyle gönderilen sahte sonucu saklamadı. `make test-handoff` yönetim ortamı `kv-763e8a02-e27` üzerinde gerçek bir ValidationRun oluşturdu. Tek deney `kv-29b50e2d3d99` için önce Running, sonra Completed ve A için FAIL, B için PASS okundu. Üç ortam temizlendi. Go testleri, yarış denetimi, derleme, biçim, Bash sözdizimi, `go vet`, modül kontrolleri ve `make verify-api` geçti.
 
-**Sınır** [Test betiği](test/operator/README.md) şimdilik yalnızca 600 saniyelik örneği çalıştırır ve sonucu `/status` üzerinden yazar. CRD tek başına deney başlatmaz. İstekleri otomatik izleme ve süreyi çalıştırıcıya aktarma M2.3'te, durum yazma yetkileri M2.4'te ele alınacak.
+**M2.2 sınırı** Bu aşamada betik 600 saniyelik örneği çalıştırıp sonucu `/status` üzerinden yazıyordu. M2.3 ile bu görev iki Go sürecine geçti.
+
+#### M2.3 — ValidationRun controller ve yerel çalıştırıcı (tamamlandı)
+
+[Controller](internal/controller/validationrun.go) controller-runtime v0.24.1 kullanarak yalnızca doğrulanmış yönetim ortamındaki `kv-requests` namespace'ini izler. Geçerli isteği `Pending` durumuna geçirir. Uzun deneyi beklemeden diğer isteklere döner. [Yerel çalıştırıcı](cmd/runner/worker.go) kabul edilen işleri sırayla alır, Kubernetes UID'sini yerel deney kaydıyla eşleştirir ve belirtilen süre sınırıyla M1 akışını yürütür. Docker ve deney ortamı yönetimi yerel çalıştırıcıda kalır.
+
+Çalıştırıcı ilerlemeyi `status.worker` üzerinden iletir. Controller kararları ve `Finished`, `CleanupVerified` koşullarını yayımlar. Başarılı bir karşılaştırma için iki kesin karar, geçerli rapor kimliği ve doğrulanmış temizlik gerekir. Kısa süren ara aşamalar saniyelik sorgular arasında kalabilir. Deney süresi ve beş dakikalık temizlik payı sonrasında sonuçsuz kalan istekler belirsiz kabul edilir.
+
+| Yönetim ortamı | Deney ortamı | Controller yeniden başladıktan sonra |
+|---|---|---|
+| `kv-c662f563-ad9` | `kv-8915a1675d83` | Completed, A FAIL, B PASS |
+| `kv-48de6b7b-876` | `kv-16576b6d10bf` | Completed, A FAIL, B PASS |
+
+İki `make test-handoff` çalıştırmasında aynı deney kimliği korundu. Çalıştırıcı çalışmaya devam etti. Her iki raporda istekteki 480 saniyelik sınır ve doğrulanmış temizlik görüldü. Yerel testlerde yanlış namespace veya deney kimliği, süresi dolan istek, eksik kanıt ve temizlik belirsizliği sınandı. `make test-api` ile şema kontrolleri geçti. Beş geçici ortamın Docker kaynaklarının ve dizinlerinin kaldırıldığı doğrulandı. Go testleri, yarış denetimi, derleme, biçim, modül, `go vet` ve `make verify-api` kontrolleri geçti.
+
+**Sınırlar** İki süreç de yerel makinede ve yalnızca testin ürettiği geçici yönetim kimlik bilgileriyle çalışıyor. Bu aşamada `/status` yazabilen süreçlere güveniliyor. Çalıştırıcı kapanırsa yarım Pod kontrolü kaldığı yerden sürdürülmez. İsteğin silinmesi henüz güvenilir bir iptal mekanizması değildir. [Çalıştırma rehberi](test/operator/README.md) kontrolleri ve sınırları açıklar.
 
 #### Kalan adımlar
 
-- [ ] M2.3 — Controller, durum geçişleri ve yerel çalıştırıcıyla iletişim. Uzun deneyler reconcile döngüsünü bekletmeyecek.
 - [ ] M2.4 — Kurulum, sınırlı yetkiler ve temizleme davranışı.
 - [ ] M2.5 — Gerçek operatörle yeniden başlatma ve uçtan uca testler, README.
 
@@ -292,9 +306,9 @@ Yerel Go testleri, yarış denetimi, `go vet`, `go mod tidy -diff`, derleme, bi�
 - [x] Yerel çalıştırıcı aynı UID ile devam eden veya tamamlanan deneyi iki kez başlatmıyor.
 - [x] Kubebuilder ile namespace kapsamlı `ValidationRun` CRD'si oluşturuldu.
 - [x] Deney girdisi, süre sınırı ve ortam profili ile aşama, koşullar, kararlar ve kanıt referansı şemada doğrulandı.
-- [ ] Reconciliation durumları: Pending → Baseline → Candidate → Evaluating → terminal sonuç; temizleme ayrıca güvenilir biçimde izlenir.
+- [x] Pending → Running → Baseline → Candidate → Evaluating → terminal sonuç akışı ve ayrı temizlik koşulu eklendi.
 - [ ] Deneme kimliği, idempotency, retry/timeout, yarım kalan çalışmanın yeniden başlatılması ve finalizer/temizlik planı.
-- [ ] İlk doğrulama çekirdeğini operatör üzerinden tetikle. Gereksiz ayrı servis oluşturma; shell/Docker yetkisini controller'a verme.
+- [x] İlk doğrulama çekirdeği ValidationRun üzerinden tetiklendi. Controller shell veya Docker çağrısı yapmıyor.
 
 **Çıkış kriteri:** Bir CR oluşturarak aynı başarısız ve başarılı deneyler tekrar edilebiliyor; controller restart/reconcile durumunda çift deney oluşturmuyor; testler ve `kubectl get/describe` ile sonuç görülebiliyor.
 
@@ -327,7 +341,7 @@ Yerel Go testleri, yarış denetimi, `go vet`, `go mod tidy -diff`, derleme, bi�
 
 ## 5. Açık kararlar
 
-- M2.3'te controller ile yerel çalıştırıcı arasındaki iş paylaşımını, süre aktarımını ve kesintiden sonra toparlanmayı belirle.
+- M2.4'te cluster içi kurulum, controller ve yerel çalıştırıcı için ayrı yetkiler, silme sırasında finalizer ve kesintiden sonra temizlik davranışını belirle.
 - AI sağlayıcısı, retry limitleri, performans threshold'ları: ilgili aşamada seçilecek.
 
 ## 6. İlerleme ve karar kaydı
@@ -349,5 +363,6 @@ Yerel Go testleri, yarış denetimi, `go vet`, `go mod tidy -diff`, derleme, bi�
 | 2026-12-23 | M1.10 ve M1 tamamlandı | `make test-e2e` iki karşılaştırmayı, sağlıksız başlangıç senaryosunu ve üç ortamın temizliğini doğruladı. |
 | 2026-12-23 | M2.1 tamamlandı | İki ayrı Kind ortamında aynı istek üç kez iletildi. Tek deney çalıştı ve sonuç yönetim ortamından doğrulandı. İki ortam da kaldırıldı. |
 | 2026-12-24 | M2.2 tamamlandı | ConfigMap yerine ValidationRun kullanıldı. Şema kontrolleri ve iki cluster ile gerçek deney geçti. |
+| 2026-12-24 | M2.3 tamamlandı | Yerel controller isteği otomatik izledi. İki canlı deneyde controller yeniden başladı ve çalışan deneyi çoğaltmadan sonucu yazdı. |
 
-**Sıradaki adım** M2.3 kapsamında ValidationRun isteklerini otomatik izleyen controller'ı ve yerel çalıştırıcıyla iletişimini geliştir.
+**Sıradaki adım** M2.4 kapsamında controller'ı yönetim cluster'ına kur, iki sürecin yetkilerini sınırla ve silme sırasında temizliği doğrula.

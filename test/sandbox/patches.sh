@@ -45,6 +45,7 @@ compare_patches() {
     check_manifests
     for scenario in baseline candidate-a candidate-b; do
         echo "=== $scenario ==="
+        printf '%s\n' "$scenario" > "$dir/phase"
         manifest=$(sha256sum < "$dir/$scenario.json")
         k -n "$ns" create -f "$dir/$scenario.json"
         # Observe the same two outcomes for every case: ready or terminated.

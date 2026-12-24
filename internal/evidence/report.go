@@ -53,11 +53,15 @@ type Scenario struct {
 }
 
 func New(id string, started time.Time) Report {
+	return NewWithTimeout(id, started, RunTimeout)
+}
+
+func NewWithTimeout(id string, started time.Time, timeout time.Duration) Report {
 	return Report{
 		RunID: id, Started: started.UTC(), Cleanup: Unverified,
 		Resilience: validation.NotRun, Cost: validation.NotRun,
 		Checks: fmt.Sprintf("Candidates must meet the readOnlyRootFilesystem policy, use only permitted mounts, reach Pod Ready and return HTTP 200 with body 'ok' from /healthz, /readyz and /smoke. "+
-			"The Pod observation window is 60s. Timeouts are 5s per poll, 2s per HTTP request and %s for the runner.", RunTimeout),
+			"The Pod observation window is 60s. Timeouts are 5s per poll, 2s per HTTP request and %s for the runner.", timeout),
 	}
 }
 

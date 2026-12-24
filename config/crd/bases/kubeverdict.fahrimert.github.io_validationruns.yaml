@@ -182,6 +182,42 @@ spec:
                 - Completed
                 - Inconclusive
                 type: string
+              worker:
+                description: Worker contains the latest message from the trusted local
+                  runner.
+                properties:
+                  candidateA:
+                    description: Verdict is the decision for one candidate under the
+                      tested conditions.
+                    enum:
+                    - PASS
+                    - FAIL
+                    - INCONCLUSIVE
+                    type: string
+                  candidateB:
+                    description: Verdict is the decision for one candidate under the
+                      tested conditions.
+                    enum:
+                    - PASS
+                    - FAIL
+                    - INCONCLUSIVE
+                    type: string
+                  cleanupVerified:
+                    type: boolean
+                  runID:
+                    pattern: ^kv-[0-9a-f]{12}$
+                    type: string
+                  stage:
+                    enum:
+                    - Running
+                    - Baseline
+                    - Candidate
+                    - Finished
+                    - Error
+                    type: string
+                required:
+                - stage
+                type: object
             required:
             - observedGeneration
             - phase

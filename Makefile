@@ -26,7 +26,7 @@ KUBEBUILDER := .tools/bin/kubebuilder
 CONTROLLER_GEN := .tools/bin/controller-gen
 DEMO_IMAGE := kube-verdict-demo:local
 
-.PHONY: help tools prerequisites install-tools verify-tools versions doctor run test test-verdict image test-image test-sandbox test-patches validate runner test-e2e test-handoff generate verify-api test-api
+.PHONY: help tools prerequisites install-tools verify-tools versions doctor run test test-verdict image test-image test-sandbox test-patches validate runner controller test-e2e test-handoff generate verify-api test-api
 
 help:
 	@printf '%s\n' \
@@ -46,7 +46,8 @@ help:
 	  'make generate      Regenerate the ValidationRun CRD and Go deep copies' \
 	  'make verify-api    Check generated files without modifying them' \
 	  'make test-api      Validate the API in a disposable Kind cluster' \
-	  'make test-handoff  Test request replay with separate control and experiment clusters'
+	  'make controller    Build the ValidationRun controller' \
+	  'make test-handoff  Restart the controller during a real Kind experiment'
 
 generate: verify-tools
 	$(CONTROLLER_GEN) object crd paths=./api/... output:crd:dir=config/crd/bases
@@ -90,7 +91,10 @@ validate test-patches: runner
 test-e2e: runner
 	bash test/e2e/run.sh
 
-test-handoff: runner verify-api
+controller: verify-tools
+	$(GO) build -o .tools/bin/controller ./cmd/controller
+
+test-handoff: controller runner verify-api
 	timeout 1200 bash test/sandbox/run.sh control
 
 prerequisites:

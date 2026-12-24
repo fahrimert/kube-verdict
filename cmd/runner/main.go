@@ -19,6 +19,9 @@ import (
 )
 
 func main() {
+	worker := flag.Bool("worker", false, "process accepted ValidationRuns from a verified local control plane")
+	controlName := flag.String("control-name", "", "verified local Kind control cluster")
+	namespaceUID := flag.String("namespace-uid", "", "verified UID of kv-requests")
 	expectDemo := flag.Bool("expect-demo", false, "require the documented demo outcomes")
 	var uid string
 	requested := false
@@ -29,9 +32,14 @@ func main() {
 	flag.Parse()
 	var err error
 	switch {
-	case flag.NArg() != 0 || (requested && *expectDemo):
+	case flag.NArg() != 0 || (requested && *expectDemo) || (*worker && (requested || *expectDemo)) ||
+		(!*worker && (*controlName != "" || *namespaceUID != "")):
 		flag.Usage()
 		os.Exit(2)
+	case *worker:
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		err = serve(ctx, *controlName, *namespaceUID)
 	case requested:
 		var status dispatch.Status
 		status, err = dispatch.Once(uid, func(id string) error {
@@ -59,35 +67,44 @@ func run(expectDemo bool, out io.Writer) error {
 func runExperiment(id string, expectDemo bool, out io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, evidence.RunTimeout)
+	_, err := experiment(ctx, id, evidence.RunTimeout, expectDemo, out)
+	return err
+}
+
+// Return a nonempty report only if its evidence bundle was published.
+func experiment(parent context.Context, id string, timeout time.Duration, expectDemo bool, out io.Writer) (evidence.Report, error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
-	report := evidence.New(id, time.Now())
+	report := evidence.NewWithTimeout(id, time.Now(), timeout)
 	cmd := exec.CommandContext(ctx, "bash", "test/sandbox/run.sh", "patches", report.RunID)
 	// Let the sandbox's EXIT trap clean up the cluster on cancellation.
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 5 * time.Minute
 	cmd.Stderr = os.Stderr
 	data, sandboxErr := cmd.Output()
+	if ctx.Err() != nil {
+		sandboxErr = ctx.Err()
+	}
 	report.Finished = time.Now().UTC()
 	evaluateRun(&report, data, sandboxErr)
 	dir, err := report.Save()
 	if err != nil {
-		return fmt.Errorf("INCONCLUSIVE: cannot save report for %s: %w", report.RunID, err)
+		return evidence.Report{}, fmt.Errorf("INCONCLUSIVE: cannot save report for %s: %w", report.RunID, err)
 	}
 	fmt.Fprintf(out, "Evidence: %s/report.md and %s/evidence.json\n", dir, dir)
 	if report.Failure != "" {
-		return fmt.Errorf("INCONCLUSIVE: %s", report.Failure)
+		return report, fmt.Errorf("INCONCLUSIVE: %s", report.Failure)
 	}
 	results := report.Scenarios[1:]
 	for _, r := range results {
 		fmt.Fprintf(out, "%s: %s — %s\n", r.Name, r.Verdict, r.Reason)
 	}
 	if results[0].Verdict == validation.Inconclusive || results[1].Verdict == validation.Inconclusive {
-		return fmt.Errorf("incomplete comparison")
+		return report, fmt.Errorf("incomplete comparison")
 	}
 	if expectDemo && (results[0].Verdict != validation.Fail || results[1].Verdict != validation.Pass) {
-		return fmt.Errorf("unexpected demo outcomes")
+		return report, fmt.Errorf("unexpected demo outcomes")
 	}
-	return nil
+	return report, nil
 }

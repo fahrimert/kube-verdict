@@ -2,22 +2,26 @@
 
 The [sample request](../../config/samples/kubeverdict_v1alpha1_validationrun.yaml)
 uses the namespaced `kubeverdict.fahrimert.github.io/v1alpha1` API. The CRD
-registers a request type. A test script currently drives the worker. Creating
-a resource alone does not start an experiment.
+registers a request type. With the [controller](../../internal/controller/validationrun.go)
+and [local worker](../../cmd/runner/worker.go) running, creating a request
+starts the fixed demo automatically. Both processes run on the test host.
 
 | Field | Contract |
 |---|---|
 | `spec.experiment` | Required. Only `readonly-demo` is supported. |
 | `spec.sandboxRef` | Required. Only `local-kind` is supported. |
-| `spec.timeoutSeconds` | Defaults to 600. The schema accepts 60–600 seconds. The handoff test uses only the 600-second demo profile. |
+| `spec.timeoutSeconds` | Experiment timeout in seconds, from 60 to 600. Defaults to 600. |
+| `status.worker` | Last observation for the controller. Cleared on completion or an inconclusive result. |
 | `status.phase` | Progress or terminal state. `Completed` requires two conclusive verdicts and an evidence reference. |
 | `status.candidateA`, `status.candidateB` | Per-patch decisions. An `Inconclusive` run records two `INCONCLUSIVE` verdicts. |
 | `status.evidenceRef` | Run ID identifying the local report directory. |
 | `status.observedGeneration`, `status.conditions` | Request generation and observed conditions such as `Finished`. |
 
 Create a new request to change the specification. Normal create and update
-operations cannot set the status. The test writes through the `/status`
-subresource. Restricting who can write to that endpoint is a later RBAC step.
+operations cannot set the status. Both processes update the `/status`
+subresource. This prototype trusts status writers and uses the disposable
+control cluster's local credentials. Separate RBAC identities and deployment
+inside the cluster are pending. Use only the isolated test setup.
 
 ## Reproduce the API checks
 
@@ -48,20 +52,32 @@ ValidationRun UID      ────────► local runner ─────�
 ValidationRun status   ◄──────── saved summary ◄───────── measurements and teardown
 ```
 
-The test script stands in for a future controller. It creates a fresh
-namespace and a ValidationRun for the fixed `readonly-demo` request.
-Only the Kubernetes UID is passed to the runner. The control object cannot
-specify a command, manifest path, Docker endpoint or kubeconfig. The host
-uses a distinct, verified context and Docker bridge for each cluster.
-Neither cluster needs the other's credentials. This test does not require
-or exercise a direct Pod-to-cluster connection.
+The harness creates the namespace and request, starts both programs and
+observes the result. It never writes the experiment status. Both programs
+require the explicit Kind name and verified UID of `kv-requests`. The worker
+creates a separate cluster, bridge and kubeconfig for each experiment. The
+controller uses only Kubernetes API operations. It never launches a shell
+or calls Docker.
 
-The script presents the same UID to separate runner processes. During the
-first experiment it expects `Running`. After the first worker exits it asks
-again, before posting the final status. The test checks that the response
-matches the original run ID and the A and B verdicts. The status write tests
-the Kubernetes UID to avoid updating a replacement request. It then reads
-the status back from the control cluster.
+1. The controller watches ValidationRuns only in `kv-requests`. It checks
+   the namespace identity and allowed inputs and marks the request `Pending`.
+2. A single local worker polls for accepted requests once per second when
+   idle. It checks the request UID and generation before posting progress.
+   The experiment deadline comes from the specification. The worker reports
+   `Running`, `Baseline` and `Candidate` as it observes the sandbox steps.
+   Brief intermediate states can be missed between polls.
+3. The controller reconciles each observation without blocking on the
+   experiment. It checks the two verdicts, run ID and verified cleanup at
+   `Evaluating`, then publishes `Completed` or `Inconclusive`. A watchdog
+   checks unfinished requests at the creation time plus the timeout and a
+   five-minute cleanup allowance. Stale status writes conflict on the
+   object's resource version.
+
+The live test requests 480 seconds, stops the controller during `Running`
+and starts a new controller while the worker continues. It checks the same
+request and run IDs, final decisions, conditions, recorded timeout and
+cleanup. It also replays the UID against the local journal. The harness
+removes both clusters after verification.
 
 ## Recovery on one host
 
@@ -88,8 +104,8 @@ If a worker is interrupted, inspect the run-specific Docker resources and
 `.tools/<run-id>` before requesting a new experiment. Abrupt termination can
 leave resources behind. This prototype can recover a published result after
 a coordinator restart. It cannot resume a terminated worker midway through
-a Pod check. It does not implement a controller, multi-host scheduling
-or continuous reconciliation.
+a Pod check. A deletion finalizer and multi-host scheduling are not implemented.
+Deleting a request is not a reliable cancellation mechanism yet.
 
 ## Local checks
 

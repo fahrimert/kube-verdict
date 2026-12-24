@@ -27,6 +27,7 @@ network=
 target=
 node_id=
 worker_pid=
+controller_pid=
 
 engine() { timeout 30 docker "$@"; }
 kind() { timeout 240 .tools/bin/kind "$@"; }
@@ -41,6 +42,10 @@ nodes() {
 cleanup() {
     local status=$?
     trap - EXIT
+    if [[ -n "$controller_pid" ]]; then
+        kill -TERM "$controller_pid" 2>/dev/null || true
+        wait "$controller_pid" || true
+    fi
     if [[ -n "$worker_pid" ]]; then
         kill -TERM "$worker_pid" 2>/dev/null || true
         wait "$worker_pid" || true

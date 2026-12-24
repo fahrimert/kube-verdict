@@ -28,6 +28,18 @@ type ValidationRunSpec struct {
 // +kubebuilder:validation:Enum=PASS;FAIL;INCONCLUSIVE
 type Verdict string
 
+// WorkerObservation is the local worker's last progress or result message.
+// Only the controller publishes the final decisions to status.
+type WorkerObservation struct {
+	// +kubebuilder:validation:Enum=Running;Baseline;Candidate;Finished;Error
+	Stage string `json:"stage"`
+	// +kubebuilder:validation:Pattern="^kv-[0-9a-f]{12}$"
+	RunID           string  `json:"runID,omitempty"`
+	CandidateA      Verdict `json:"candidateA,omitempty"`
+	CandidateB      Verdict `json:"candidateB,omitempty"`
+	CleanupVerified bool    `json:"cleanupVerified,omitempty"`
+}
+
 // ValidationRunStatus summarizes the experiment without embedding logs or credentials.
 // +kubebuilder:validation:XValidation:rule="self.phase != 'Completed' || (has(self.evidenceRef) && has(self.candidateA) && has(self.candidateB) && self.candidateA != 'INCONCLUSIVE' && self.candidateB != 'INCONCLUSIVE')",message="completion requires evidence and two conclusive verdicts"
 // +kubebuilder:validation:XValidation:rule="self.phase != 'Inconclusive' || (has(self.candidateA) && has(self.candidateB) && self.candidateA == 'INCONCLUSIVE' && self.candidateB == 'INCONCLUSIVE')",message="an inconclusive run requires two INCONCLUSIVE verdicts"
@@ -40,6 +52,10 @@ type ValidationRunStatus struct {
 	// Phase tracks progress independently of the candidate verdicts.
 	// +kubebuilder:validation:Enum=Pending;Running;Baseline;Candidate;Evaluating;Completed;Inconclusive
 	Phase string `json:"phase"`
+
+	// Worker contains the latest message from the trusted local runner.
+	// +optional
+	Worker *WorkerObservation `json:"worker,omitempty"`
 
 	// CandidateA is the result for a read-only root filesystem.
 	// +optional
