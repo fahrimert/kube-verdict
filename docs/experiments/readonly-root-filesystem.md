@@ -48,7 +48,7 @@ measurements yield `INCONCLUSIVE`.
 |---|---|
 | `make validate` | Both candidates received a conclusive decision. A rejected candidate can produce `FAIL` in a successful run. |
 | `make test-patches` | The live run also reproduced the documented decisions, A = `FAIL` and B = `PASS`. |
-| `make test-e2e` | Two independent runs agreed, the unhealthy baseline and two disallowed changes were caught, and all five sandboxes were removed. |
+| `make test-e2e` | The checked-in and generated candidates produced matching evidence, the unhealthy baseline and two disallowed changes were caught, and all five sandboxes were removed. |
 
 Use `make test-verdict` to exercise only the decision rules offline.
 
@@ -92,8 +92,11 @@ Run `make test-e2e` with the same local images and tools. The [test script](../.
 starts five single-node Kind clusters in sequence. Each run gets a fresh
 Docker bridge, kubeconfig and report directory on the same host.
 
-1. Establish a healthy baseline and test both candidates.
-2. Repeat in a new cluster. The [comparison](../../test/e2e/compare.jq) checks
+1. Establish a healthy baseline and test the two checked-in candidate files.
+2. Generate A and B from the trusted baseline and [local JSON proposals](../../deploy/proposals/).
+   The test saves the generated files in a temporary directory and runs the
+   same allowlist, Kyverno and runtime checks in a new cluster.
+   The [comparison](../../test/e2e/compare.jq) checks
    the expected outcomes and requires the JSON records to match except for
    run IDs and timestamps. This includes all three Deployment digests,
    the runtime image digest, the startup failure and the verdict reasons.

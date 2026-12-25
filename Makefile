@@ -30,7 +30,7 @@ CONTROLLER_GEN := .tools/bin/controller-gen
 DEMO_IMAGE := kube-verdict-demo:local
 
 .PHONY: help tools prerequisites install-tools verify-tools versions doctor run test test-verdict image test-image test-sandbox test-patches validate runner controller test-e2e test-handoff generate verify-api test-api
-.PHONY: kyverno-cli finding test-kyverno
+.PHONY: kyverno-cli finding test-kyverno propose test-proposals
 
 help:
 	@printf '%s\n' \
@@ -44,12 +44,14 @@ help:
 	  'make kyverno-cli   Install and verify the local Kyverno CLI' \
 	  'make finding       Show the Kyverno finding for the demo baseline' \
 	  'make test-kyverno  Check the demo and security variations with Kyverno and jq (no cluster)' \
+	  'make propose       Render a local demo proposal from stdin as Deployment JSON' \
+	  'make test-proposals  Verify proposal restrictions and both generated candidates offline' \
 	  'make image         Build the demo with the local Docker engine' \
 	  'make test-image    Build and test three filesystem configurations' \
 	  'make test-sandbox  Verify isolation in a disposable local Kind cluster' \
 	  'make validate      Evaluate live demo patches in a disposable Kind cluster' \
 	  'make test-patches  Check that the demo reproduces A=FAIL and B=PASS' \
-	  'make test-e2e      Compare two runs, an unhealthy baseline and two disallowed changes' \
+	  'make test-e2e      Compare fixed and generated patches, then check three failure cases' \
 	  'make generate      Regenerate the ValidationRun CRD and Go deep copies' \
 	  'make verify-api    Check generated files without modifying them' \
 	  'make test-api      Validate the API in a disposable Kind cluster' \
@@ -96,6 +98,12 @@ kyverno-cli: prerequisites
 finding: kyverno-cli
 	@$(GO) run ./cmd/finding
 
+propose:
+	@$(GO) run ./cmd/propose
+
+test-proposals:
+	$(GO) test -count=1 -v ./internal/proposal
+
 test-kyverno: kyverno-cli
 	@command -v jq >/dev/null || { echo 'Install jq to check the demo security settings.' >&2; exit 1; }
 	$(GO) test -count=1 -v -tags=integration ./cmd/finding ./internal/kyverno
@@ -118,6 +126,7 @@ validate test-patches: runner
 	@.tools/bin/runner $(if $(filter test-patches,$@),-expect-demo)
 
 test-e2e: runner
+	$(GO) build -o .tools/bin/propose ./cmd/propose
 	bash test/e2e/run.sh
 
 controller: verify-tools

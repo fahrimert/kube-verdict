@@ -58,10 +58,18 @@ run_case() {
     echo "$run_id: report formats agree and no test resources remain"
 }
 
-echo '=== Repeat the healthy baseline and both patches in new clusters ==='
+echo '=== Run the checked-in demo manifests ==='
 run_case "$root" 0
 first=$run_id
-run_case "$root" 0
+
+echo '=== Reproduce both patches from local proposals in a new cluster ==='
+ln -s "$root/.tools" "$root/test" "$root/config" "$root/reports" "$work/"
+mkdir -p "$work/deploy/demo"
+cp deploy/demo/baseline.yaml "$work/deploy/demo/"
+for scenario in candidate-a candidate-b; do
+    .tools/bin/propose < "deploy/proposals/$scenario.json" > "$work/deploy/demo/$scenario.yaml"
+done
+run_case "$work" 0
 second=$run_id
 [[ $first != "$second" ]] || fail "reused cluster name"
 jq -es -f test/e2e/compare.jq "reports/$first/evidence.json" "reports/$second/evidence.json" >/dev/null ||
@@ -71,8 +79,6 @@ echo "$first and $second: same inputs, measurements and verdicts"
 # Keep the production runner and sandbox unchanged. Only the temporary
 # Deployment copies get a malformed listen address. The probe stays healthy.
 echo '=== Unhealthy baseline must stop the comparison ==='
-ln -s "$root/.tools" "$root/test" "$root/config" "$root/reports" "$work/"
-mkdir -p "$work/deploy/demo"
 for scenario in baseline candidate-a candidate-b; do
     sed '/^          image: kube-verdict-demo:local$/a\          args: ["-listen=invalid"]' \
         "deploy/demo/$scenario.yaml" > "$work/deploy/demo/$scenario.yaml"

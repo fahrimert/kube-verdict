@@ -39,9 +39,10 @@ then checks the allowed manifest changes and runs the local Kyverno CLI on
 each Deployment input before submitting it. Make installs the pinned CLI
 on the first runner build. The runner prints verdicts after teardown.
 Use `make test-patches` to also assert the documented outcomes.
-Use `make test-e2e` for two fresh comparisons and a third run with an
-intentionally unhealthy baseline, followed by a disallowed mount test
-and a change to the group ID in all three manifests.
+Use `make test-e2e` to compare the checked-in and locally generated
+candidates in separate clusters. Three more runs cover an intentionally
+unhealthy baseline, a disallowed mount and a change to the group ID in
+all three manifests.
 All three commands save the local
 results under `reports/<run-id>/`. See
 [Read the evidence](../../docs/experiments/readonly-root-filesystem.md#read-the-evidence)

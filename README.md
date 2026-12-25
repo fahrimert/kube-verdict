@@ -99,6 +99,36 @@ a positive verdict. The standalone scan can use different JSON formatting,
 so compare digests within the same run. Kyverno runs locally and does not
 watch in-cluster policy reports.
 
+## Generate a candidate locally
+
+After `make tools`, try a [local proposal](deploy/proposals/candidate-b.json).
+The generator reads one JSON object from stdin and writes a candidate
+Deployment to stdout. It uses the trusted demo baseline and needs no model,
+Docker engine or cluster.
+
+```sh
+make propose < deploy/proposals/candidate-b.json | jq '.spec.template.spec.volumes'
+make test-proposals
+```
+
+| Required boolean | Allowed values |
+|---|---|
+| `readOnlyRootFilesystem` | `true` |
+| `writableTmp` | `false` reproduces A. `true` reproduces B with a 16 MiB memory-backed volume at `/tmp`. |
+
+The [generator](internal/proposal/proposal.go) rejects missing, extra or
+duplicate fields and inputs over 1,024 bytes. A proposal cannot choose a
+command, image, arbitrary path or verdict. For example, this command exits
+with an error and emits no Deployment.
+
+```sh
+echo '{"readOnlyRootFilesystem":true,"writableTmp":true,"verdict":"PASS"}' | make propose
+```
+
+Generation alone makes no runtime decision. `make test-e2e` compares the
+checked-in manifests with generated candidates in separate Kind clusters.
+The operator and `make validate` still use the checked-in demo files.
+
 ## How a request runs
 
 ```text
@@ -161,7 +191,7 @@ The network checks cover specific paths and do not prove complete isolation.
 | `make verify-api` | Check generated API files for drift |
 | `make test-api` | Verify the CRD and its status rules in a disposable cluster |
 | `make validate` | Compare both patches once without the operator |
-| `make test-e2e` | Repeat the comparison, then test an unhealthy baseline, a disallowed mount and a shared group change |
+| `make test-e2e` | Compare fixed and generated candidates, then test an unhealthy baseline, a disallowed mount and a shared group change |
 
 See the [experiment notes](docs/experiments/readonly-root-filesystem.md)
 for measurement details and the [project plan](PLANS.md) for milestones.

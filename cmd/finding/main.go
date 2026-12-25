@@ -2,7 +2,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -15,7 +14,7 @@ import (
 	"time"
 
 	"github.com/fahrimert/kube-verdict/internal/kyverno"
-	"k8s.io/apimachinery/pkg/util/yaml"
+	"github.com/fahrimert/kube-verdict/internal/manifest"
 )
 
 func main() {
@@ -78,25 +77,9 @@ func evaluate(parent context.Context, manifest []byte) (kyverno.Assessment, erro
 }
 
 func prepare(input io.Reader) ([]byte, error) {
-	reader := yaml.NewYAMLReader(bufio.NewReader(input))
-	data, err := reader.Read()
+	object, err := manifest.ReadDemo(input)
 	if err != nil {
-		return nil, errors.New("expected a Deployment document")
-	}
-	if _, err := reader.Read(); err != io.EOF {
-		return nil, errors.New("expected just one Deployment document")
-	}
-	var object map[string]any
-	if err := yaml.UnmarshalStrict(data, &object); err != nil {
-		return nil, errors.New("invalid demo YAML")
-	}
-	// Match the explicit namespace used by the Kind runner.
-	meta, ok := object["metadata"].(map[string]any)
-	if !ok {
-		return nil, errors.New("missing Deployment metadata")
-	}
-	if _, exists := meta["namespace"]; !exists {
-		meta["namespace"] = "kube-verdict-test"
+		return nil, err
 	}
 	return json.Marshal(object)
 }

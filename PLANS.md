@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 25 Aralık 2026 — M3 tamamlandı. Yerel Kyverno kontrolü, izin verilen yama farkları, canlı Pod ayarları ve HTTP sonuçları birlikte değerlendiriliyor. [Güvenlik testleri](docs/experiments/readonly-root-filesystem.md#check-security-settings-without-a-cluster) ve [demo](README.md) tekrarlanabilir.
+**Durum** 25 Aralık 2026 — M4.1 tamamlandı. [Yerel önerilerden](README.md#generate-a-candidate-locally) üretilen A ve B yamaları Kind deneyinde elle hazırlanmış örneklerle aynı sonuçları verdi. Henüz bir yapay zekâ sağlayıcısı kullanılmıyor.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -412,7 +412,24 @@ Dokuz geçici Kind ortamının temizlendiği doğrulandı. `make test`, `make te
 
 ### M4 — AI geri bildirim döngüsü
 
-- [ ] Manuel yama yerine sınırlı, sağlayıcıdan bağımsız aday üretimi.
+#### M4.1 — Yerel önerilerden sınırlı yama üretimi (tamamlandı)
+
+Öneri ile Kubernetes manifestini ayırdık. [Üretici](internal/proposal/proposal.go) güvenilir başlangıç dosyasını okuyup tek bir Deployment oluşturur. Standart girdiden en fazla 1.024 baytlık tek JSON nesnesi kabul eder. `readOnlyRootFilesystem` daima doğru olmalı. `writableTmp` yanlışsa A, doğruysa B üretilir. B için yolu, bellek türünü ve 16 MiB sınırını KubeVerdict belirler. Ek alan, hatalı tip, tekrarlanan anahtar ve birden fazla belge reddedilir. Hatalı öneri ekrana yansıtılmaz.
+
+| Öneri | Üretilen ayar | Kyverno | Canlı sonuç |
+|---|---|---|---|
+| [A](deploy/proposals/candidate-a.json) | Salt okunur kök dosya sistemi | Geçti | `/tmp` yazma hatasıyla açılışta kapandı, FAIL |
+| [B](deploy/proposals/candidate-b.json) | Ek olarak yazılabilir `/tmp` | Geçti | Üç HTTP kontrolü geçti, PASS |
+
+`make test-proposals` iki adayın beklenen manifestlerle eşleştiğini, 18 geçersiz önerinin ve sekiz uygun olmayan başlangıç girdisinin reddedildiğini doğruladı. Bunlara komut, ek yetki ve doğrudan `PASS` kararı içeren öneriler dahil. Go fuzz testinde 614.747 çalıştırmada A ve B dışında çıktı gözlenmedi. `make test`, `make test-kyverno`, entegrasyon testleriyle yarış denetimi, `go vet`, derleme, modül, biçim, Bash sözdizimi ve `make verify-api` geçti.
+
+**Canlı karşılaştırma** `make test-e2e` içinde elle hazırlanan örneklerle (`kv-92ef36e413d8`) üretilen örneklerin (`kv-9a876edbd806`) manifest ve imaj özetleri, ölçümleri ve kararları eşleşti. Deney kimliği ve zamanları karşılaştırmaya dahil edilmedi. Sağlıksız başlangıçta adaylar atlandı. İzin dışı dizin ve grup değişiklikleri kurulumdan önce durduruldu. Beş geçici ortamın temizliği doğrulandı. Operatör akışı değişmediği için bu adımda `make test-handoff` yeniden çalıştırılmadı.
+
+**Sınırlar** `make propose` yalnızca aday üretir. Canlı karşılaştırma mevcut izin, Kyverno ve işlevsellik kontrollerini kullanır. Operatör ve `make validate` hâlâ sabit demo dosyalarını okur. Dış servis, otomatik hata geri bildirimi ve yeniden deneme henüz yok.
+
+**Kabul kontrolleri**
+
+- [x] Yerel önerilerden sınırlı, sağlayıcıdan bağımsız aday üretimi.
 - [ ] Redakte edilmiş hata kanıtıyla revizyon önerisi; strict schema, izinli alanlar, politika kontrolü, maksimum deneme sayısı.
 - [ ] Başarısız yamanın güvenlik kontrolünü gevşeterek başarı hilesine dönmesini engelle; AI'nin karar vermemesini test et.
 - [ ] Tek turlu ve geri bildirimli yaklaşımları aynı koşullarda karşılaştır; gerçekleşmeyen ölçümü yazma.
@@ -460,5 +477,6 @@ Dokuz geçici Kind ortamının temizlendiği doğrulandı. `make test`, `make te
 | 2026-12-25 | M3.1 tamamlandı | Yerel Kyverno bulgusu doğru Deployment ile eşleştirildi. Politika kontrolünü geçen iki yamadan yalnız B canlı HTTP kontrollerini geçti. |
 | 2026-12-25 | M3.2 tamamlandı | Kyverno ve Kind aynı manifestle çalıştı. Politika ve uygulama sonuçları tek raporda birleşti. İzin dışı dizin değişikliği kurulumdan önce engellendi. |
 | 2026-12-25 | M3.3 ve M3 tamamlandı | 12 yerel güvenlik örneği ve beş uçtan uca deney geçti. Ortak ayar değişiklikleri kurulumdan önce yakalandı. Operatör sonuçları terminalle eşleşti. |
+| 2026-12-25 | M4.1 tamamlandı | İki alanlı yerel önerilerden A ve B üretildi. Ayrı Kind ortamlarında sabit ve üretilen yamaların kanıtları eşleşti. |
 
-**Sıradaki adım** M4.1 için önerilen yamaların hangi alanları içerebileceğini tanımla. İlk aşamada dış servise bağlanmadan yerel örneklerle önerileri doğrula. Karar KubeVerdict'te kalacak.
+**Sıradaki adım** M4.2 kapsamında doğrulanmış hata kategorisinden sınırlı bir düzeltme önerisi üretmeyi yerel olarak dene. Ham logları aktarma. Deneme sınırını ve belirsiz sonuçta durma davranışını test et.
