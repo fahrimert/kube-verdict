@@ -52,6 +52,44 @@ request. `Completed` means the comparison produced two decisions. The two
 verdicts tell you which patch passed. Cancellation messages during the
 remaining checks are expected. Check the final exit code of Make.
 
+## Check the same manifests with Kyverno
+
+After `make tools`, use the optional local [Kyverno CLI](https://kyverno.io/docs/subprojects/kyverno-cli/)
+to check the [read-only root policy](config/kyverno/require-readonly-root.yaml).
+The first run downloads [v1.20.0](https://github.com/kyverno/kyverno/releases/tag/v1.20.0)
+under `.tools/` and checks both the archive and binary against pinned SHA-256
+digests. These checks need neither a Kubernetes cluster nor Docker.
+
+```sh
+make finding | jq .
+make test-kyverno
+```
+
+`make finding` prints the baseline assessment as JSON. A successful scan
+can report `"policy_result":"fail"`. This means the demo Deployment violates
+the policy. A command error or ambiguous report stops the scan without
+producing an assessment.
+
+| Manifest | Kyverno checks the root filesystem | Separate Kind experiment |
+|---|---|---|
+| Baseline | `fail` | Server starts |
+| A | `pass` | Server exits while writing to `/tmp` |
+| B | `pass` | Server starts and passes HTTP checks |
+
+`make test-kyverno` checks all three local manifests. Run `make test-patches`
+with the images above to compare the runtime behavior. The two checks run
+independently. The operator does not yet consume Kyverno results.
+
+The [reader](internal/kyverno/report.go) accepts a single CLI
+`openreports.io/v1alpha1` ClusterReport result for the fixed
+[ValidatingPolicy](https://kyverno.io/docs/policy-types/validating-policy/)
+and `apps/v1` Deployment `kube-verdict-test/demo`. It checks the source,
+rule, resource identity, summary, exit code and actual setting. It omits
+the raw message. The digest identifies the exact JSON sent to Kyverno
+after applying the demo namespace. The Kind runner separately hashes its
+own deployment input. The scanner does not read in-cluster reports or
+create a ValidationRun.
+
 ## How a request runs
 
 ```text

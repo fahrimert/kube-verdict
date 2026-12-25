@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 24 Aralık 2026 — M2 tamamlandı. Yerel Kind demosunda controller yeniden başladığında deney devam ediyor. Çalıştırıcı kontrollü kapandığında yeni süreç yerel kaydı doğrulayarak aynı deneyin sonucunu ve temizlik durumunu bildiriyor. [Kurulum ve demo](README.md) için `make test-handoff` kullanılıyor.
+**Durum** 25 Aralık 2026 — M3.1 tamamlandı. `make finding` yerel Kyverno CLI ile demo Deployment'ındaki ihlali raporluyor. Kyverno taraması ve Kind deneyi şimdilik ayrı çalışıyor. [Kurulum ve demo](README.md) adımları güncellendi.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -349,7 +349,25 @@ Düzeltmeden sonra `make test-handoff` yönetim ortamı `kv-29921c49-06e` üzeri
 
 ### M3 — Policy entegrasyonu
 
-- [ ] Kyverno bulgularını normalleştir; ilk etapta yalnız seçili policy ve Deployment.
+#### M3.1 — İlk Kyverno bulgusunu seçili Deployment ile eşleştirme (tamamlandı)
+
+[Kyverno CLI v1.20.0](https://github.com/kyverno/kyverno/releases/tag/v1.20.0) proje içinde isteğe bağlı bir araç olarak kuruldu. `make kyverno-cli` arşivi ve çalıştırılabilir dosyayı sabit SHA-256 özetleriyle doğruluyor. [ValidatingPolicy](config/kyverno/require-readonly-root.yaml) uygulama container'larının `readOnlyRootFilesystem` ayarını denetliyor. [CLI ile yerel tarama](https://kyverno.io/docs/subprojects/kyverno-cli/) kullanıldığı için cluster kurulumu veya ek RBAC gerekmiyor.
+
+`make finding` başlangıç manifestini deney namespace'iyle birlikte tek JSON belgesi olarak Kyverno'ya gönderiyor. [Rapor okuyucu](internal/kyverno/report.go) yalnızca `openreports.io/v1alpha1` ClusterReport içindeki tek bir `KyvernoValidatingPolicy` sonucunu, `kv-require-readonly-root` politikasını ve `apps/v1` Deployment `kube-verdict-test/demo` hedefini kabul ediyor. CLI çıkış kodu, rapor özeti, kaynak kimliği ve manifestteki ayar tutarlı olmalı. Çıktıda raporun serbest metni yerine seçili alan, container, hedef, politika, sonuç ve taranan JSON'un özeti bulunuyor.
+
+| Manifest | `make test-kyverno` | Ayrı Kind deneyi `kv-d59dc4d42465` |
+|---|---|---|
+| Başlangıç | fail | Uygulama çalıştı. Üç HTTP kontrolü geçti |
+| A | pass | Salt okunur `/tmp` nedeniyle açılışta çıkış kodu 1, FAIL |
+| B | pass | Yazılabilir `/tmp` ile üç HTTP kontrolü geçti, PASS |
+
+`make test-patches` geçti ve temizlik doğrulandı. Yanlış hedef, farklı politika, bozuk veya birden fazla sonuç, tutarsız özet, yanlış çıkış kodu ve değiştirilmiş manifest yerel testlerde reddedildi. Go testleri, entegrasyon testleriyle yarış denetimi, derleme, `go vet`, modül, biçim ve `make verify-api` kontrolleri geçti.
+
+**Sınırlar** Tarayıcı yalnızca depodaki sentetik demo üzerinde çalışıyor. Cluster içindeki PolicyReport kaynaklarını okumuyor ve ValidationRun oluşturmuyor. Kyverno ve Kind bu adımda kendi girdilerini ayrı ayrı özetliyor. İki kontrol henüz aynı kanıt raporuna bağlı değil.
+
+**Kabul kontrolleri**
+
+- [x] Kyverno bulgularını normalleştir. İlk etapta yalnız seçili politika ve Deployment.
 - [ ] Hedef ihlalin gerçekten giderildiğini, yeni yasaklı ayar gelmediğini doğrula.
 - [ ] Tekrarlanabilir farklı güvenlik konfigürasyonu vakaları ekle.
 
@@ -400,5 +418,6 @@ Düzeltmeden sonra `make test-handoff` yönetim ortamı `kv-29921c49-06e` üzeri
 | 2026-12-24 | M2.3 tamamlandı | Yerel controller isteği otomatik izledi. İki canlı deneyde controller yeniden başladı ve çalışan deneyi çoğaltmadan sonucu yazdı. |
 | 2026-12-24 | M2.4 tamamlandı | Controller Pod olarak kuruldu. Ayrı RBAC hesapları, Pod değişimi ve aktif deney iptalinden sonra temizlik doğrulandı. |
 | 2026-12-24 | M2.5 ve M2 tamamlandı | Controller ve çalıştırıcı kesintileri, UID tekrarları, iptal ve temizlik canlı Kind testinde doğrulandı. Kurulum ve demo README'ye eklendi. |
+| 2026-12-25 | M3.1 tamamlandı | Yerel Kyverno bulgusu doğru Deployment ile eşleştirildi. Politika kontrolünü geçen iki yamadan yalnız B canlı HTTP kontrollerini geçti. |
 
-**Sıradaki adım** M3 kapsamında ilk Kyverno bulgusu için giriş biçimini ve seçili Deployment ile eşleştirmeyi planla. M3 başlamadı.
+**Sıradaki adım** M3.2 kapsamında Kyverno'yu deneyde kullanılacak manifestlerle çalıştır. Hedef ihlalin giderildiğini ve izin dışı değişiklik yapılmadığını aynı deneyin kanıtıyla doğrula.

@@ -9,6 +9,9 @@ KIND_VERSION := v0.33.0
 KUBECTL_VERSION := v1.36.8
 KUBEBUILDER_VERSION := v4.15.0
 CONTROLLER_GEN_VERSION := v0.21.0
+KYVERNO_VERSION := v1.20.0
+KYVERNO_ARCHIVE_SHA := 06b8f3ca7b5626473be8fb4d343ad54ab84e317142766f72420e7d44b80942e2
+KYVERNO_SHA := 26054ccd42f4f1ed0b0cc3187c0907148884f2f30b93e69849a782e6714ef488
 KUBEBUILDER_SHA := 9632ba818c35e10d9664f19090972ee5d667bdffbf4b83c34e8374c5e846afa2
 CONTROLLER_GEN_SHA := 3ec7994b7a41515a7ad8aef8e517429c0a78060df59d5587ac8662db6a8b035f
 GO_SHA := 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
@@ -27,6 +30,7 @@ CONTROLLER_GEN := .tools/bin/controller-gen
 DEMO_IMAGE := kube-verdict-demo:local
 
 .PHONY: help tools prerequisites install-tools verify-tools versions doctor run test test-verdict image test-image test-sandbox test-patches validate runner controller test-e2e test-handoff generate verify-api test-api
+.PHONY: kyverno-cli finding test-kyverno
 
 help:
 	@printf '%s\n' \
@@ -37,6 +41,9 @@ help:
 	  'make run           Start the demo on http://127.0.0.1:8080/healthz' \
 	  'make test          Run Go tests' \
 	  'make test-verdict  Show decisions for local evidence fixtures (no cluster)' \
+	  'make kyverno-cli   Install and verify the optional local Kyverno CLI' \
+	  'make finding       Show the Kyverno finding for the demo baseline' \
+	  'make test-kyverno  Check all three demo manifests with Kyverno (no cluster)' \
 	  'make image         Build the demo with the local Docker engine' \
 	  'make test-image    Build and test three filesystem configurations' \
 	  'make test-sandbox  Verify isolation in a disposable local Kind cluster' \
@@ -71,6 +78,26 @@ test:
 
 test-verdict:
 	$(GO) test -v -count=1 ./internal/validation
+
+kyverno-cli: prerequisites
+	@mkdir -p .tools/bin
+	if ! printf '%s  %s\n' "$(KYVERNO_SHA)" .tools/bin/kyverno | sha256sum --check --status 2>/dev/null; then
+	  stage=$$(mktemp -d .tools/kyverno.XXXXXXXX)
+	  trap 'rm -rf -- "$$stage"' EXIT
+	  curl --proto '=https' --fail --silent --show-error --location --connect-timeout 15 --max-time 300 --retry 2 \
+	    -o "$$stage/cli.tar.gz" "https://github.com/kyverno/kyverno/releases/download/$(KYVERNO_VERSION)/kyverno-cli_$(KYVERNO_VERSION)_linux_x86_64.tar.gz"
+	  printf '%s  %s\n' "$(KYVERNO_ARCHIVE_SHA)" "$$stage/cli.tar.gz" | sha256sum --check --status
+	  tar -xzf "$$stage/cli.tar.gz" -C "$$stage" kyverno
+	  printf '%s  %s\n' "$(KYVERNO_SHA)" "$$stage/kyverno" | sha256sum --check --status
+	  chmod 755 "$$stage/kyverno"
+	  mv -T "$$stage/kyverno" .tools/bin/kyverno
+	fi
+
+finding: kyverno-cli
+	@$(GO) run ./cmd/finding
+
+test-kyverno: kyverno-cli
+	$(GO) test -count=1 -v -tags=integration ./cmd/finding ./internal/kyverno
 
 image:
 	docker --host unix:///var/run/docker.sock build --network=none -f build/demo-app/Dockerfile -t $(DEMO_IMAGE) .
