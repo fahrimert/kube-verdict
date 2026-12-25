@@ -89,17 +89,29 @@ jq -e '
 ' "reports/$run_id/evidence.json" >/dev/null || fail "unexpected unhealthy baseline result"
 echo "$run_id: unhealthy baseline, both candidates INCONCLUSIVE"
 
+assert_blocked() {
+    run_case "$work" 1
+    jq -e '
+        .run_error == "Deployment changes were outside the demo allowlist." and
+        all(.scenarios[]; .manifest_digest == "UNKNOWN" and .kyverno == null and .readiness == "UNKNOWN") and
+        all(.scenarios[1:][]; .verdict == "INCONCLUSIVE")
+    ' "reports/$run_id/evidence.json" >/dev/null || fail "unexpected result for disallowed settings"
+    echo "$run_id: disallowed change blocked before deployment"
+}
+
 # A read-only root still passes the target rule with this unrelated writable
 # path. The manifest allowlist must stop it before any Deployment is created.
 echo '=== Reject a writable mount outside /tmp ==='
 cp deploy/demo/{baseline,candidate-a}.yaml "$work/deploy/demo/"
 sed 's@mountPath: /tmp$@mountPath: /unexpected@' deploy/demo/candidate-b.yaml > "$work/deploy/demo/candidate-b.yaml"
 grep -Fq 'mountPath: /unexpected' "$work/deploy/demo/candidate-b.yaml" || fail "could not prepare mount change"
-run_case "$work" 1
-jq -e '
-    .run_error == "Deployment changes were outside the demo allowlist." and
-    all(.scenarios[]; .manifest_digest == "UNKNOWN" and .kyverno == null and .readiness == "UNKNOWN") and
-    all(.scenarios[1:][]; .verdict == "INCONCLUSIVE")
-' "reports/$run_id/evidence.json" >/dev/null || fail "unexpected unauthorized mount result"
-echo "$run_id: disallowed change blocked before deployment"
+assert_blocked
+
+# A relative diff alone would miss this change in the common Pod template.
+echo '=== Reject a group change shared by all three manifests ==='
+for scenario in baseline candidate-a candidate-b; do
+    sed 's/runAsGroup: 65532$/runAsGroup: 65531/' "deploy/demo/$scenario.yaml" > "$work/deploy/demo/$scenario.yaml"
+    grep -Fq 'runAsGroup: 65531' "$work/deploy/demo/$scenario.yaml" || fail "could not prepare group change"
+done
+assert_blocked
 echo 'KubeVerdict end-to-end checks passed.'

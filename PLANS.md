@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 25 Aralık 2026 — M3.2 tamamlandı. Terminal ve operatör deneyleri Kyverno sonucunu, çalışan Pod'un ayarlarını ve HTTP kontrollerini aynı raporda birleştiriyor. [Kurulum ve demo](README.md) adımları güncellendi.
+**Durum** 25 Aralık 2026 — M3 tamamlandı. Yerel Kyverno kontrolü, izin verilen yama farkları, canlı Pod ayarları ve HTTP sonuçları birlikte değerlendiriliyor. [Güvenlik testleri](docs/experiments/readonly-root-filesystem.md#check-security-settings-without-a-cluster) ve [demo](README.md) tekrarlanabilir.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -347,7 +347,7 @@ Düzeltmeden sonra `make test-handoff` yönetim ortamı `kv-29921c49-06e` üzeri
 
 **Çıkış kriteri:** Bir CR oluşturarak aynı başarısız ve başarılı deneyler tekrar edilebiliyor; controller restart/reconcile durumunda çift deney oluşturmuyor; testler ve `kubectl get/describe` ile sonuç görülebiliyor.
 
-### M3 — Policy entegrasyonu
+### M3 — Policy entegrasyonu (tamamlandı)
 
 #### M3.1 — İlk Kyverno bulgusunu seçili Deployment ile eşleştirme (tamamlandı)
 
@@ -381,11 +381,34 @@ Dokuz geçici Kind ortamının temizlendiği doğrulandı. `make test`, `make te
 
 **Sınırlar** Yalnız depodaki sentetik demo ve seçili politika destekleniyor. Başlangıç manifesti güvenilir kabul ediliyor. Deney için artık yerel Kyverno CLI gerekiyor. Cluster içindeki PolicyReport kaynakları izlenmiyor.
 
+#### M3.3 — Tekrarlanabilir güvenlik ayarı testleri (tamamlandı)
+
+[Yerel test](cmd/finding/security_integration_test.go) her örnek için dosyalardan okunan verinin ayrı bir kopyasını değiştiriyor. `make test-kyverno` gerçek Kyverno CLI ile hedef kuralı, [deneyde kullanılan jq kontrolleriyle](test/sandbox/demo.jq) üç manifestin uyumunu ve B'nin örnek Pod ayarlarını ayrı ayrı sınar. 12 örnekte de beklenen sonuç alındı.
+
+| Örnek | B için Kyverno | İzin kontrolü | Uygulama |
+|---|---|---|---|
+| B değişmedi | Geçti | Kabul | Yerel testte çalıştırılmadı. Kind deneyinde üç HTTP kontrolü geçti |
+| Kök dosya sistemi yazılabilir veya ayar eksik | Kaldı | Ret | Çalıştırılmadı |
+| Yetki yükseltme, root kullanıcı veya otomatik token bağlama | Geçti | Ret | Çalıştırılmadı |
+| Salt okunur `/tmp` veya boyut sınırı kaldırılmış `emptyDir` | Geçti | Ret | Çalıştırılmadı |
+| Üçünde de grup kimliği, seccomp profili veya Linux yetkileri değişti | Geçti | Ret | Çalıştırılmadı |
+| B'nin kopya sayısı değişti | Geçti | Ret | Çalıştırılmadı |
+
+**Yeni kontrol** M3.2'deki manifest karşılaştırması üç dosyada aynı anda değişen grup kimliğini, seccomp profilini ve ek Linux yetkisini kabul ediyordu. Eski ve yeni filtreler aynı girdilerle karşılaştırıldı. Artık hem kurulum öncesinde hem canlı Pod üzerinde demo için beklenen kullanıcı, grup, güvenlik ayarları ve bağlı dizinler doğrulanıyor. A ve B'deki diğer değişiklikler başlangıç manifestiyle karşılaştırılıyor. Canlı akışta izin verilmeyen girdiler Kyverno taramasından ve kurulumdan önce durduruluyor.
+
+**Başlangıç hatası** İlk Kind denemesinde (`kv-ac5c831f8f38`) A çıkış kodu 1 ile kapandı. Hata kaydı sebebi doğrulamaya yetmediği için karar `INCONCLUSIVE` kaldı. Ham log saklanmadığından ilk olayın kesin nedeni bilinmiyor. Çalıştırıcı artık tekrarlanan çıkışlarda `CrashLoopBackOff` durumunu bekleyip önceki container'ın logunu alıyor. Okuma sırasında Pod UID'si veya son kapanan container'ın kimliği değişirse kanıtı reddediyor. 60 saniyelik gözlem sınırı korundu.
+
+**Canlı sonuçlar** `make test-e2e` ve `make test-handoff` geçti. İki terminal deneyi (`kv-9bbe7ca8be85`, `kv-0a1bae728a7a`) ile operatör deneyinde (`kv-04ff5a760c6e`) manifest ve imaj özetleri, ölçümler ve kararlar eşleşti. A salt okunur `/tmp` hatasıyla FAIL, B üç başarılı HTTP kontrolüyle PASS aldı. Sağlıksız başlangıçta adaylar atlandı. İzin dışı dizin (`kv-ec0920b2d1c9`) ve üç dosyada birden değiştirilen grup kimliği (`kv-4736cdebc81e`) kurulumdan önce durduruldu. Yeniden başlatma ve iptal testleri geçti. İlk deneme dahil on geçici Kind ortamının temizlendiği doğrulandı.
+
+`make test`, entegrasyon testleriyle yarış denetimi, `go vet`, derleme, modül, biçim, Bash sözdizimi ve `make verify-api` geçti. Örnek kayıtlarda değişen Pod ve container kimlikleri reddedildi.
+
+**Sınırlar** Yeni testler sabit demo ve tek Kyverno kuralıyla sınırlı. Yerel testte Pod şablonu kullanılıyor. Yasaklı ayarlarla uygulamanın nasıl davranacağı ölçülmedi. Deney, güvenilir başlangıç dosyasını ve sabit demo imajını gerektiriyor.
+
 **Kabul kontrolleri**
 
 - [x] Kyverno bulgularını normalleştir. İlk etapta yalnız seçili politika ve Deployment.
 - [x] Hedef ihlalin gerçekten giderildiğini, yeni yasaklı ayar gelmediğini doğrula.
-- [ ] Tekrarlanabilir farklı güvenlik konfigürasyonu vakaları ekle.
+- [x] Tekrarlanabilir farklı güvenlik konfigürasyonu vakaları ekle.
 
 ### M4 — AI geri bildirim döngüsü
 
@@ -436,5 +459,6 @@ Dokuz geçici Kind ortamının temizlendiği doğrulandı. `make test`, `make te
 | 2026-12-24 | M2.5 ve M2 tamamlandı | Controller ve çalıştırıcı kesintileri, UID tekrarları, iptal ve temizlik canlı Kind testinde doğrulandı. Kurulum ve demo README'ye eklendi. |
 | 2026-12-25 | M3.1 tamamlandı | Yerel Kyverno bulgusu doğru Deployment ile eşleştirildi. Politika kontrolünü geçen iki yamadan yalnız B canlı HTTP kontrollerini geçti. |
 | 2026-12-25 | M3.2 tamamlandı | Kyverno ve Kind aynı manifestle çalıştı. Politika ve uygulama sonuçları tek raporda birleşti. İzin dışı dizin değişikliği kurulumdan önce engellendi. |
+| 2026-12-25 | M3.3 ve M3 tamamlandı | 12 yerel güvenlik örneği ve beş uçtan uca deney geçti. Ortak ayar değişiklikleri kurulumdan önce yakalandı. Operatör sonuçları terminalle eşleşti. |
 
-**Sıradaki adım** M3.3 kapsamında farklı güvenlik ayarları için tekrarlanabilir test senaryoları ekle. Her senaryoda beklenen politika sonucunu ve uygulamanın davranışını ayrı kaydet.
+**Sıradaki adım** M4.1 için önerilen yamaların hangi alanları içerebileceğini tanımla. İlk aşamada dış servise bağlanmadan yerel örneklerle önerileri doğrula. Karar KubeVerdict'te kalacak.

@@ -43,13 +43,13 @@ help:
 	  'make test-verdict  Show decisions for local evidence fixtures (no cluster)' \
 	  'make kyverno-cli   Install and verify the local Kyverno CLI' \
 	  'make finding       Show the Kyverno finding for the demo baseline' \
-	  'make test-kyverno  Check all three demo manifests with Kyverno (no cluster)' \
+	  'make test-kyverno  Check the demo and security variations with Kyverno and jq (no cluster)' \
 	  'make image         Build the demo with the local Docker engine' \
 	  'make test-image    Build and test three filesystem configurations' \
 	  'make test-sandbox  Verify isolation in a disposable local Kind cluster' \
 	  'make validate      Evaluate live demo patches in a disposable Kind cluster' \
 	  'make test-patches  Check that the demo reproduces A=FAIL and B=PASS' \
-	  'make test-e2e      Compare two runs, an unhealthy baseline and a disallowed mount' \
+	  'make test-e2e      Compare two runs, an unhealthy baseline and two disallowed changes' \
 	  'make generate      Regenerate the ValidationRun CRD and Go deep copies' \
 	  'make verify-api    Check generated files without modifying them' \
 	  'make test-api      Validate the API in a disposable Kind cluster' \
@@ -97,6 +97,7 @@ finding: kyverno-cli
 	@$(GO) run ./cmd/finding
 
 test-kyverno: kyverno-cli
+	@command -v jq >/dev/null || { echo 'Install jq to check the demo security settings.' >&2; exit 1; }
 	$(GO) test -count=1 -v -tags=integration ./cmd/finding ./internal/kyverno
 
 image:

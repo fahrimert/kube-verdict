@@ -48,21 +48,48 @@ measurements yield `INCONCLUSIVE`.
 |---|---|
 | `make validate` | Both candidates received a conclusive decision. A rejected candidate can produce `FAIL` in a successful run. |
 | `make test-patches` | The live run also reproduced the documented decisions, A = `FAIL` and B = `PASS`. |
-| `make test-e2e` | Two independent runs agreed, the unhealthy baseline and disallowed mount were caught, and all four sandboxes were removed. |
+| `make test-e2e` | Two independent runs agreed, the unhealthy baseline and two disallowed changes were caught, and all five sandboxes were removed. |
 
 Use `make test-verdict` to exercise only the decision rules offline.
 
 The observation window is 60 seconds per Pod, with a five-second timeout per
-poll. The demo checks each endpoint from inside the container with a two-second
+poll. When a container keeps exiting, the runner waits for `CrashLoopBackOff`
+and reads the previous container's logs. It checks that the Pod UID and
+terminated container ID stayed the same during collection. Missing or
+unrecognized startup evidence leaves the outcome inconclusive.
+The demo checks each endpoint from inside the container with a two-second
 HTTP timeout. The runner requests cancellation after ten minutes and allows
 time for cleanup. The terminal shows the experiment steps and decisions.
 The temporary kubeconfig, Pod snapshots, startup logs and image archive are
 removed during teardown.
 
+## Check security settings without a cluster
+
+Run `make test-kyverno` with jq installed. The [12 cases](../../cmd/finding/security_integration_test.go)
+use the real Kyverno CLI and the [same jq checks](../../test/sandbox/demo.jq)
+as the runner. The test applies each change to a fresh in-memory copy and
+checks B's Pod template as a simulated Pod. No variant is deployed.
+
+| Change | Read-only root rule | Allowed manifests | B Pod settings |
+|---|---|---|---|
+| Original B | Pass | Yes | Match |
+| Set the flag to false or remove it | Fail | No | Mismatch |
+| Allow privilege escalation or override the user to root | Pass | No | Mismatch |
+| Mount the service account token | Pass | No | Mismatch |
+| Mount `/tmp` read-only or remove its volume size limit | Pass | No | Mismatch |
+| Change the group ID, change the seccomp profile or add a capability in all three templates | Pass | No | Mismatch |
+| Change only B's replica count | Pass | No | Match |
+
+The offline test evaluates the checks independently to show what each one
+catches. During a real experiment the runner stops before scanning or
+deploying unapproved manifests. The fixed demo requires the expected Pod
+and container security contexts, even when all templates change together.
+The full Deployment comparison also catches edits outside the Pod spec.
+
 ## Repeat the experiment
 
 Run `make test-e2e` with the same local images and tools. The [test script](../../test/e2e/run.sh)
-starts four single-node Kind clusters in sequence. Each run gets a fresh
+starts five single-node Kind clusters in sequence. Each run gets a fresh
 Docker bridge, kubeconfig and report directory on the same host.
 
 1. Establish a healthy baseline and test both candidates.
@@ -78,6 +105,9 @@ Docker bridge, kubeconfig and report directory on the same host.
 4. Move the writable mount in a temporary copy of B to `/unexpected`.
    This violates the allowed changes even though the read-only flag is
    still set. The harness must reject the comparison before deployment.
+5. Change `runAsGroup` from 65532 to 65531 in all three temporary copies.
+   The relative changes still look correct. The fixed identity check must
+   stop the comparison before any demo Deployment runs.
 
 For every run the script checks the Markdown table against the JSON, requires
 verified cleanup and queries Docker for the run's node, probe target and

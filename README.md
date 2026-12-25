@@ -76,8 +76,14 @@ producing an assessment.
 | A | `pass` | Server exits while writing to `/tmp` |
 | B | `pass` | Server starts and passes HTTP checks |
 
-`make test-kyverno` checks all three local manifests without running the
-application. For the combined test, use `make test-patches` with the images
+`make test-kyverno` checks all three local manifests and 12
+[security cases](cmd/finding/security_integration_test.go) with jq and Kyverno.
+For example, adding the same Linux capability to every template preserves
+the relative differences between them. B still meets the read-only root
+rule. The [demo checks](test/sandbox/demo.jq) reject the extra permission.
+The test scans these variants in memory, with no cluster or application run.
+
+For the combined test, use `make test-patches` with the images
 above, or `make test-handoff` to exercise the same checks through the operator.
 Both paths run Kyverno on the host before creating each Deployment.
 
@@ -155,7 +161,7 @@ The network checks cover specific paths and do not prove complete isolation.
 | `make verify-api` | Check generated API files for drift |
 | `make test-api` | Verify the CRD and its status rules in a disposable cluster |
 | `make validate` | Compare both patches once without the operator |
-| `make test-e2e` | Repeat the comparison, then test an unhealthy baseline and a disallowed mount |
+| `make test-e2e` | Repeat the comparison, then test an unhealthy baseline, a disallowed mount and a shared group change |
 
 See the [experiment notes](docs/experiments/readonly-root-filesystem.md)
 for measurement details and the [project plan](PLANS.md) for milestones.

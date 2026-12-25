@@ -1,44 +1,10 @@
 #!/usr/bin/env bash
 # Sourced only after run.sh verifies the disposable cluster and network policy.
 
-# Allow only the two documented changes relative to the trusted demo.
-# Read the same three JSON strings that will be scanned and submitted.
-allowed_manifests() {
-    jq -e -s '
-        .[0] as $base | .[1] as $a | .[2] as $b |
-        $base.spec.template.spec as $pod |
-        (length == 3) and
-        ($pod.containers | length == 1) and
-        ($pod.automountServiceAccountToken == false) and
-        ($pod.containers[0].securityContext.readOnlyRootFilesystem == false) and
-        ($pod.containers[0].securityContext.allowPrivilegeEscalation == false) and
-        ($pod.containers[0].securityContext.capabilities.drop == ["ALL"]) and
-        (($pod.containers[0].securityContext.privileged // false) == false) and
-        (($pod.containers[0].volumeMounts // []) == []) and
-        (($pod.volumes // []) == [])
-        and ($a == ($base | .spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem = true))
-        and ($b == ($a | .spec.template.spec.containers[0].volumeMounts = [{"name":"tmp","mountPath":"/tmp"}]
-                      | .spec.template.spec.volumes = [{"name":"tmp","emptyDir":{"medium":"Memory","sizeLimit":"16Mi"}}]))
-    ' >/dev/null
-}
-
 # Read the admitted Pod, not just the requested Deployment template.
 check_live_pod() {
-    jq -e --arg scenario "$1" '
-        .spec as $p | $p.containers[0] as $c |
-        ($p.containers | length == 1) and ($p.automountServiceAccountToken == false)
-        and ($p.securityContext.runAsNonRoot == true) and ($p.securityContext.runAsUser == 65532)
-        and ($c.image == "kube-verdict-demo:local") and ($c.imagePullPolicy == "Never")
-        and ($c.securityContext.allowPrivilegeEscalation == false)
-        and ($c.securityContext.readOnlyRootFilesystem == ($scenario != "baseline"))
-        and (if $scenario == "candidate-b" then
-                 $p.volumes == [{"name":"tmp","emptyDir":{"medium":"Memory","sizeLimit":"16Mi"}}]
-                 and ($c.volumeMounts | length == 1)
-                 and ($c.volumeMounts[0] | .name == "tmp" and .mountPath == "/tmp" and (.readOnly != true))
-             else
-                 ($p.volumes // []) == [] and ($c.volumeMounts // []) == []
-             end)
-    ' "$2" >/dev/null || { echo "$1: unexpected live Pod configuration" >&2; return 1; }
+    jq -L test/sandbox -e --arg scenario "$1" 'include "demo"; .spec | demo_pod($scenario)' "$2" >/dev/null ||
+        { echo "$1: unexpected live Pod configuration" >&2; return 1; }
 }
 
 compare_patches() {
@@ -51,7 +17,8 @@ compare_patches() {
         inputs[$scenario]=$(k -n "$ns" create --dry-run=client -f "deploy/demo/$scenario.yaml" -o json)
     done
     readonly -A inputs
-    if ! printf '%s\n' "${inputs[baseline]}" "${inputs[candidate-a]}" "${inputs[candidate-b]}" | allowed_manifests; then
+    if ! printf '%s\n' "${inputs[baseline]}" "${inputs[candidate-a]}" "${inputs[candidate-b]}" |
+        jq -L test/sandbox -es 'include "demo"; allowed_manifests' >/dev/null; then
         echo "Unexpected manifest difference" >&2
         return 41
     fi
@@ -69,17 +36,20 @@ compare_patches() {
         ' <<< "$assessment" >/dev/null || return 42
         echo "Kyverno $scenario: $expected ($manifest)"
         printf '%s' "${inputs[$scenario]}" | k -n "$ns" create -f -
-        # Observe the same two outcomes for every case: ready or terminated.
+        # A Deployment restarts a crashed container immediately. Wait for a
+        # backoff window so --previous refers to a stable terminated instance.
         deadline=$((SECONDS + 60))
         while true; do
             k -n "$ns" get pods -l app=demo -o json --request-timeout=5s |
                 jq 'if (.items | length) > 1 then error("multiple demo pods") else .items[0] end' > "$snapshot"
             ready=$(jq -r 'any(.status.conditions[]?; .type == "Ready" and .status == "True")' "$snapshot")
-            exit_code=$(jq -r '.status.containerStatuses[0] | .state.terminated.exitCode // .lastState.terminated.exitCode // empty' "$snapshot")
+            exit_code=$(jq -r '.status.containerStatuses[0] |
+                select(.state.waiting.reason == "CrashLoopBackOff") |
+                .lastState.terminated.exitCode // empty' "$snapshot")
             if [[ "$ready" == true || -n "$exit_code" ]]; then break; fi
             if (( SECONDS >= deadline )); then
                 k -n "$ns" get events --sort-by=.metadata.creationTimestamp >&2
-                echo "$scenario: timed out before readiness or termination" >&2
+                echo "$scenario: timed out before readiness or restart backoff" >&2
                 return 1
             fi
             sleep 1
@@ -95,12 +65,12 @@ compare_patches() {
         checks=""
         : > "$dir/startup.log"
         if [[ -n "$exit_code" ]]; then
-            # Match the log to the termination recorded in this snapshot.
-            local previous=()
-            if ! jq -e '.status.containerStatuses[0].state.terminated' "$snapshot" >/dev/null; then
-                previous=(--previous)
-            fi
-            k -n "$ns" logs "$pod" -c demo "${previous[@]}" --tail=5 --limit-bytes=4096 > "$dir/startup.log"
+            local terminated
+            terminated=$(jq -er '.status.containerStatuses[0].lastState.terminated.containerID | select(length > 0)' "$snapshot")
+            k -n "$ns" logs "$pod" -c demo --previous --tail=5 --limit-bytes=4096 > "$dir/startup.log"
+            k -n "$ns" get pod "$pod" -o json | jq -e --arg uid "$uid" --arg id "$terminated" '
+                .metadata.uid == $uid and .status.containerStatuses[0].lastState.terminated.containerID == $id
+            ' >/dev/null || { echo "$scenario: termination changed during log collection" >&2; return 1; }
             echo "exit=$exit_code HTTP=NOT_RUN"
         else
             check_status=0

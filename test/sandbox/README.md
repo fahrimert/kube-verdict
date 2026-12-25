@@ -40,7 +40,8 @@ each Deployment input before submitting it. Make installs the pinned CLI
 on the first runner build. The runner prints verdicts after teardown.
 Use `make test-patches` to also assert the documented outcomes.
 Use `make test-e2e` for two fresh comparisons and a third run with an
-intentionally unhealthy baseline, followed by a disallowed mount test.
+intentionally unhealthy baseline, followed by a disallowed mount test
+and a change to the group ID in all three manifests.
 All three commands save the local
 results under `reports/<run-id>/`. See
 [Read the evidence](../../docs/experiments/readonly-root-filesystem.md#read-the-evidence)
