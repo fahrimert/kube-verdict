@@ -174,9 +174,7 @@ func TestRecoverOnlyCleanupAfterDeletionOrExpiry(t *testing.T) {
 	result, err := dispatch.Once(uid, func(id string) error {
 		r := evidence.New(id, time.Now())
 		r.Finished = time.Now().UTC()
-		r.Cleanup = evidence.Verified
-		r.Scenarios[1] = evidence.Scenario{Name: "candidate-a", Verdict: "FAIL"}
-		r.Scenarios[2] = evidence.Scenario{Name: "candidate-b", Verdict: "PASS"}
+		evaluateRun(&r, append(encode(t, observations()), []byte("{\"cleaned\":\""+id+"\"}\n")...), nil)
 		_, err := r.Save()
 		return err
 	})

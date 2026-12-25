@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/fahrimert/kube-verdict/internal/evidence"
+	"github.com/fahrimert/kube-verdict/internal/kyverno"
 	"github.com/fahrimert/kube-verdict/internal/validation"
 )
 
@@ -25,7 +26,13 @@ func observations() []record {
 		{Scenario: "candidate-b", UID: "b", Image: image, ReadOnly: &yes, Ready: &yes, CheckStatus: &zero, Checks: checkOK},
 	}
 	for i := range r {
-		r[i].Manifest = "sha256:" + strings.Repeat("f", 64)
+		r[i].Manifest = "sha256:" + strings.Repeat(string("abc"[i]), 64)
+		r[i].ManifestAllowed = true
+		result := "pass"
+		if i == 0 {
+			result = "fail"
+		}
+		r[i].Kyverno = kyverno.Expected(r[i].Manifest, result)
 	}
 	return r
 }
@@ -56,6 +63,13 @@ func TestLiveEvidence(t *testing.T) {
 		{"unknown exit", func(r []record) { r[1].Logs = "read-only file system" }, validation.Inconclusive, validation.Pass},
 		{"unrelated error log", func(r []record) { r[1].Logs = "untrusted: " + startupLog }, validation.Inconclusive, validation.Pass},
 		{"image mismatch", func(r []record) { r[2].Image = "sha256:" + strings.Repeat("b", 64) }, validation.Fail, validation.Inconclusive},
+		{"missing scan", func(r []record) { r[2].Kyverno = kyverno.Assessment{} }, validation.Fail, validation.Inconclusive},
+		{"substituted digest", func(r []record) { r[2].Kyverno = r[1].Kyverno }, validation.Fail, validation.Inconclusive},
+		{"substituted target", func(r []record) { r[2].Kyverno.Target.Name = "other" }, validation.Fail, validation.Inconclusive},
+		{"baseline passed", func(r []record) { r[0].Kyverno.Result = "pass" }, validation.Inconclusive, validation.Inconclusive},
+		{"candidate failed", func(r []record) { r[2].Kyverno.Result = "fail" }, validation.Fail, validation.Inconclusive},
+		{"live root writable", func(r []record) { r[2].ReadOnly = r[0].ReadOnly }, validation.Fail, validation.Inconclusive},
+		{"unauthorized change", func(r []record) { r[2].ManifestAllowed = false }, validation.Fail, validation.Inconclusive},
 		{"missing policy", func(r []record) { r[2].ReadOnly = nil }, validation.Fail, validation.Inconclusive},
 		{"missing manifest", func(r []record) { r[2].Manifest = "" }, validation.Fail, validation.Inconclusive},
 		{"missing readiness", func(r []record) { r[2].Ready = nil }, validation.Fail, validation.Inconclusive},
@@ -126,6 +140,7 @@ func TestReportsOmitUntrustedOutput(t *testing.T) {
 	r := observations()
 	r[0].Image = marker + "@" + r[0].Image
 	r[1].Logs = marker + startupLog
+	r[1].Kyverno.Policy = marker
 	r[2].Checks = marker
 	report := evidence.New("kv-abcdef012345", time.Now())
 	evaluateRun(&report, append(encode(t, r), cleaned...), errors.New(marker))

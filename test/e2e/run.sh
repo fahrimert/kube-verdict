@@ -40,13 +40,18 @@ run_case() {
     jq -e --arg id "$run_id" '
         .run_id == $id and .cleanup == "VERIFIED" and
         .resilience == "NOT_RUN" and .cost == "NOT_RUN" and
-        ([.scenarios[].name] == ["baseline","candidate-a","candidate-b"])
+        ([.scenarios[].name] == ["baseline","candidate-a","candidate-b"]) and
+        all(.scenarios[] | select(.manifest_digest != "UNKNOWN");
+            .manifest_allowed=="PASSED" and .kyverno.source=="kyverno" and
+            .kyverno.policy=="kv-require-readonly-root" and .kyverno.target.name=="demo" and
+            .kyverno.target.namespace=="kube-verdict-test" and .kyverno.manifest_digest==.manifest_digest and
+            .kyverno.policy_result==(if .name=="baseline" then "fail" else "pass" end))
     ' "$evidence" >/dev/null || fail "$run_id has incomplete evidence"
 
     grep -Fq "$run_id" "$markdown" && grep -Fq 'Cleanup **VERIFIED**' "$markdown" ||
         fail "$run_id Markdown identity or cleanup mismatch"
     local row rows
-    rows=$(jq -er '.scenarios[] | "| \(.name) | \(.policy) | \(.readiness) | \(.http_smoke) | **\(.verdict // "Reference")** |"' "$evidence")
+    rows=$(jq -er '.scenarios[] | "| \(.name) | \(.manifest_allowed) | \(.kyverno.policy_result // "UNKNOWN") | \(.policy) | \(.readiness) | \(.http_smoke) | **\(.verdict // "Reference")** |"' "$evidence")
     while IFS= read -r row; do
         grep -Fxq "$row" "$markdown" || fail "$run_id Markdown is missing $row"
     done <<< "$rows"
@@ -66,7 +71,7 @@ echo "$first and $second: same inputs, measurements and verdicts"
 # Keep the production runner and sandbox unchanged. Only the temporary
 # Deployment copies get a malformed listen address. The probe stays healthy.
 echo '=== Unhealthy baseline must stop the comparison ==='
-ln -s "$root/.tools" "$root/test" "$root/reports" "$work/"
+ln -s "$root/.tools" "$root/test" "$root/config" "$root/reports" "$work/"
 mkdir -p "$work/deploy/demo"
 for scenario in baseline candidate-a candidate-b; do
     sed '/^          image: kube-verdict-demo:local$/a\          args: ["-listen=invalid"]' \
@@ -83,4 +88,18 @@ jq -e '
         .policy == "UNKNOWN" and .readiness == "UNKNOWN" and .http_smoke == "UNKNOWN")
 ' "reports/$run_id/evidence.json" >/dev/null || fail "unexpected unhealthy baseline result"
 echo "$run_id: unhealthy baseline, both candidates INCONCLUSIVE"
+
+# A read-only root still passes the target rule with this unrelated writable
+# path. The manifest allowlist must stop it before any Deployment is created.
+echo '=== Reject a writable mount outside /tmp ==='
+cp deploy/demo/{baseline,candidate-a}.yaml "$work/deploy/demo/"
+sed 's@mountPath: /tmp$@mountPath: /unexpected@' deploy/demo/candidate-b.yaml > "$work/deploy/demo/candidate-b.yaml"
+grep -Fq 'mountPath: /unexpected' "$work/deploy/demo/candidate-b.yaml" || fail "could not prepare mount change"
+run_case "$work" 1
+jq -e '
+    .run_error == "Deployment changes were outside the demo allowlist." and
+    all(.scenarios[]; .manifest_digest == "UNKNOWN" and .kyverno == null and .readiness == "UNKNOWN") and
+    all(.scenarios[1:][]; .verdict == "INCONCLUSIVE")
+' "reports/$run_id/evidence.json" >/dev/null || fail "unexpected unauthorized mount result"
+echo "$run_id: disallowed change blocked before deployment"
 echo 'KubeVerdict end-to-end checks passed.'

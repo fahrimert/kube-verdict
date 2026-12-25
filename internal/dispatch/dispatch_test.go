@@ -6,10 +6,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/fahrimert/kube-verdict/internal/evidence"
+	"github.com/fahrimert/kube-verdict/internal/kyverno"
 	"github.com/fahrimert/kube-verdict/internal/validation"
 )
 
@@ -22,6 +24,19 @@ func saveDemo(id string) error {
 	r.Scenarios[0].Name = "baseline"
 	r.Scenarios[1] = evidence.Scenario{Name: "candidate-a", Verdict: validation.Fail}
 	r.Scenarios[2] = evidence.Scenario{Name: "candidate-b", Verdict: validation.Pass}
+	for i := range r.Scenarios {
+		s := &r.Scenarios[i]
+		s.Manifest = "sha256:" + strings.Repeat(string("abc"[i]), 64)
+		s.ManifestAllowed = validation.Passed
+		result := "pass"
+		s.Policy = validation.Passed
+		if i == 0 {
+			result = "fail"
+			s.Policy = validation.Failed
+		}
+		a := kyverno.Expected(s.Manifest, result)
+		s.Kyverno = &a
+	}
 	_, err := r.Save()
 	return err
 }
@@ -223,5 +238,25 @@ func TestRecoverCancelledExperiment(t *testing.T) {
 	}
 	if got, err := Recover(uid, initial.RunID); err == nil || got.CleanupVerified || got.Phase != Inconclusive {
 		t.Fatalf("accepted corrupted receipt: %+v, %v", got, err)
+	}
+}
+
+func TestReplayRequiresKyvernoEvidence(t *testing.T) {
+	t.Chdir(t.TempDir())
+	got, err := Once(uid, func(id string) error {
+		r := evidence.New(id, time.Now())
+		r.Cleanup = evidence.Verified
+		r.Scenarios[0].Name = "baseline"
+		r.Scenarios[1] = evidence.Scenario{Name: "candidate-a", Verdict: validation.Fail}
+		r.Scenarios[2] = evidence.Scenario{Name: "candidate-b", Verdict: validation.Pass}
+		_, err := r.Save()
+		return err
+	})
+	if err == nil || !got.CleanupVerified || got.Phase != Inconclusive {
+		t.Fatalf("accepted a conclusive result without scans: %+v, %v", got, err)
+	}
+	replay, err := Recover(uid, got.RunID)
+	if err == nil || replay != got {
+		t.Fatalf("replayed decisions without policy evidence: %+v, %v", replay, err)
 	}
 }

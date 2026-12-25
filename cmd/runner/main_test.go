@@ -21,7 +21,11 @@ case "$MODE" in
   wrong-id) printf '{"cleaned":"other"}\n'; exit 0 ;;
 esac
 printf '{"cleaned":"%s"}\n' "$2"
-if [[ "$MODE" == sandbox-failed ]]; then exit 1; fi
+case "$MODE" in
+  sandbox-failed) exit 1 ;;
+  allowlist) exit 41 ;;
+  scanner) exit 42 ;;
+esac
 `
 	for _, tc := range []struct {
 		name, mode                      string
@@ -31,6 +35,8 @@ if [[ "$MODE" == sandbox-failed ]]; then exit 1; fi
 		{"missing acknowledgement", "silent", false, false, true},
 		{"different cluster", "wrong-id", false, false, true},
 		{"failed experiment with verified cleanup", "sandbox-failed", false, false, true},
+		{"unexpected Deployment changes", "allowlist", false, false, true},
+		{"scanner failed", "scanner", false, false, true},
 		{"report path blocked", "blocked", false, false, true},
 		{"normal comparison", "", false, false, false},
 		{"both passed", "", true, false, false},
@@ -86,7 +92,11 @@ if [[ "$MODE" == sandbox-failed ]]; then exit 1; fi
 			}
 			if tc.mode != "" {
 				wantCleanup := evidence.Unverified
-				if tc.mode == "sandbox-failed" {
+				if tc.mode == "allowlist" && !strings.Contains(report.Failure, "allowlist") ||
+					tc.mode == "scanner" && !strings.Contains(report.Failure, "Kyverno") {
+					t.Fatalf("lost policy failure: %q", report.Failure)
+				}
+				if tc.mode == "sandbox-failed" || tc.mode == "allowlist" || tc.mode == "scanner" {
 					wantCleanup = evidence.Verified
 				}
 				if report.Cleanup != wantCleanup || report.Failure == "" || report.Scenarios[1].Verdict != validation.Inconclusive || report.Scenarios[2].Verdict != validation.Inconclusive {

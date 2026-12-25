@@ -1,6 +1,8 @@
 # Ignore only per-run identity and timing. Identical wrong outcomes must fail.
 def expected:
     (.run_error == null) and
+    ([.scenarios[].kyverno.policy_result] == ["fail","pass","pass"]) and
+    all(.scenarios[]; .manifest_allowed == "PASSED" and .kyverno.manifest_digest == .manifest_digest) and
     (.scenarios | map([.name, .policy, .readiness, .http_smoke, .verdict]) == [
         ["baseline",    "FAILED", "PASSED", "PASSED",  null],
         ["candidate-a", "PASSED", "FAILED", "NOT_RUN", "FAIL"],

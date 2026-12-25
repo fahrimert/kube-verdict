@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fahrimert/kube-verdict/internal/kyverno"
 	"github.com/fahrimert/kube-verdict/internal/validation"
 )
 
@@ -29,6 +30,15 @@ func TestReportFiles(t *testing.T) {
 	r.Scenarios[1] = Observed("candidate-a", hash, o)
 	r.Scenarios[1].Verdict, r.Scenarios[1].Reason = validation.Fail, "Startup failed."
 
+	for i := range r.Scenarios {
+		result := "pass"
+		if i == 0 {
+			result = "fail"
+		}
+		a := kyverno.Expected(hash, result)
+		r.Scenarios[i].Kyverno = &a
+		r.Scenarios[i].ManifestAllowed = validation.Passed
+	}
 	dir, err := r.Save()
 	if err != nil {
 		t.Fatal(err)
@@ -46,7 +56,7 @@ func TestReportFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, fragment := range []string{r.RunID, hash, r.Checks, "Cleanup **VERIFIED**", "Startup exit 1", "16 MiB", "Resilience **NOT_RUN**", "Cost **NOT_RUN**",
-		"| candidate-a | PASSED | FAILED | NOT_RUN | **FAIL** |", "| candidate-b | PASSED | PASSED | PASSED | **PASS** |", saved.Scenarios[1].Reason, saved.Scenarios[2].Reason} {
+		"| candidate-a | PASSED | pass | PASSED | FAILED | NOT_RUN | **FAIL** |", "| candidate-b | PASSED | pass | PASSED | PASSED | PASSED | **PASS** |", saved.Scenarios[1].Reason, saved.Scenarios[2].Reason} {
 		if !strings.Contains(string(md), fragment) {
 			t.Errorf("Markdown missing %q", fragment)
 		}

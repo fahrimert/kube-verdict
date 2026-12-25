@@ -7,26 +7,30 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os/exec"
 	"regexp"
 	"strings"
 
 	"github.com/fahrimert/kube-verdict/internal/evidence"
+	"github.com/fahrimert/kube-verdict/internal/kyverno"
 	"github.com/fahrimert/kube-verdict/internal/validation"
 )
 
 // The sandbox emits one record after checking each live Pod against its
 // manifest. Pointers distinguish a missing measurement from false or zero.
 type record struct {
-	Manifest    string `json:"manifest"`
-	Scenario    string `json:"scenario"`
-	UID         string `json:"uid"`
-	Image       string `json:"image"`
-	ReadOnly    *bool  `json:"readOnly"`
-	Ready       *bool  `json:"ready"`
-	ExitCode    *int   `json:"exitCode"`
-	Logs        string `json:"logs"`
-	CheckStatus *int   `json:"checkStatus"`
-	Checks      string `json:"checks"`
+	Kyverno         kyverno.Assessment `json:"kyverno"`
+	ManifestAllowed bool               `json:"manifestAllowed"`
+	Manifest        string             `json:"manifest"`
+	Scenario        string             `json:"scenario"`
+	UID             string             `json:"uid"`
+	Image           string             `json:"image"`
+	ReadOnly        *bool              `json:"readOnly"`
+	Ready           *bool              `json:"ready"`
+	ExitCode        *int               `json:"exitCode"`
+	Logs            string             `json:"logs"`
+	CheckStatus     *int               `json:"checkStatus"`
+	Checks          string             `json:"checks"`
 }
 
 const (
@@ -109,8 +113,20 @@ func evaluateRun(report *evidence.Report, data []byte, sandboxErr error) {
 	for i, name := range scenarios {
 		r := records[i]
 		observations[i] = r.observation()
-		report.Scenarios[i] = evidence.Observed(name, r.Manifest, observations[i])
+		s := evidence.Observed(name, r.Manifest, observations[i])
+		if r.ManifestAllowed {
+			s.ManifestAllowed = validation.Passed
+		}
+		expected := "pass"
+		if i == 0 {
+			expected = "fail"
+		}
+		if s.Manifest != evidence.Unknown && r.Kyverno == kyverno.Expected(s.Manifest, expected) {
+			s.Kyverno = &r.Kyverno
+		}
+		report.Scenarios[i] = s
 	}
+	var exit *exec.ExitError
 	switch {
 	case !cleaned:
 		report.Failure = "Sandbox cleanup could not be verified."
@@ -118,6 +134,10 @@ func evaluateRun(report *evidence.Report, data []byte, sandboxErr error) {
 		report.Failure = "Experiment cancelled before completion."
 	case errors.Is(sandboxErr, context.DeadlineExceeded):
 		report.Failure = "Experiment exceeded its time limit."
+	case errors.As(sandboxErr, &exit) && exit.ExitCode() == 41:
+		report.Failure = "Deployment changes were outside the demo allowlist."
+	case errors.As(sandboxErr, &exit) && exit.ExitCode() == 42:
+		report.Failure = "Kyverno could not confirm the expected policy result for the Deployment."
 	case sandboxErr != nil && records[0].Scenario == "":
 		report.Failure = "Sandbox failed before a baseline could be verified."
 	case sandboxErr != nil && records[1].Scenario == "" && (observations[0].Readiness != validation.Passed || observations[0].Smoke != validation.Passed):
@@ -133,8 +153,8 @@ func evaluateRun(report *evidence.Report, data []byte, sandboxErr error) {
 			s.Verdict, s.Reason = validation.Inconclusive, report.Failure
 			continue
 		}
-		if s.Manifest == evidence.Unknown || report.Scenarios[0].Manifest == evidence.Unknown {
-			s.Verdict, s.Reason = validation.Inconclusive, "Missing or invalid deployment digest."
+		if !report.Scenarios[0].PolicyVerified() || !s.PolicyVerified() {
+			s.Verdict, s.Reason = validation.Inconclusive, "Missing or inconsistent manifest, Kyverno or live policy evidence."
 			continue
 		}
 		d := validation.Evaluate(validation.Evidence{

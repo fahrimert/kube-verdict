@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fahrimert/kube-verdict/internal/kyverno"
 	"github.com/fahrimert/kube-verdict/internal/validation"
 )
 
@@ -39,17 +40,19 @@ type Report struct {
 }
 
 type Scenario struct {
-	Name          string             `json:"name"`
-	Configuration string             `json:"configuration"`
-	Manifest      string             `json:"manifest_digest"`
-	Image         string             `json:"image_digest"`
-	Policy        validation.Check   `json:"policy"`
-	Readiness     validation.Check   `json:"readiness"`
-	HTTP          validation.Check   `json:"http_smoke"`
-	Exit          *int               `json:"startup_exit_code,omitempty"`
-	StartupError  string             `json:"startup_error,omitempty"`
-	Verdict       validation.Verdict `json:"verdict,omitempty"`
-	Reason        string             `json:"reason,omitempty"`
+	Name            string              `json:"name"`
+	Configuration   string              `json:"configuration"`
+	Manifest        string              `json:"manifest_digest"`
+	Image           string              `json:"image_digest"`
+	Kyverno         *kyverno.Assessment `json:"kyverno,omitempty"`
+	ManifestAllowed validation.Check    `json:"manifest_allowed"`
+	Policy          validation.Check    `json:"policy"`
+	Readiness       validation.Check    `json:"readiness"`
+	HTTP            validation.Check    `json:"http_smoke"`
+	Exit            *int                `json:"startup_exit_code,omitempty"`
+	StartupError    string              `json:"startup_error,omitempty"`
+	Verdict         validation.Verdict  `json:"verdict,omitempty"`
+	Reason          string              `json:"reason,omitempty"`
 }
 
 func New(id string, started time.Time) Report {
@@ -60,7 +63,7 @@ func NewWithTimeout(id string, started time.Time, timeout time.Duration) Report 
 	return Report{
 		RunID: id, Started: started.UTC(), Cleanup: Unverified,
 		Resilience: validation.NotRun, Cost: validation.NotRun,
-		Checks: fmt.Sprintf("Candidates must meet the readOnlyRootFilesystem policy, use only permitted mounts, reach Pod Ready and return HTTP 200 with body 'ok' from /healthz, /readyz and /smoke. "+
+		Checks: fmt.Sprintf("Kyverno must fail the baseline and pass each candidate on the submitted JSON. Candidates must match the allowed changes, enforce readOnlyRootFilesystem on the live Pod, reach Pod Ready and return HTTP 200 with body 'ok' from /healthz, /readyz and /smoke. "+
 			"The Pod observation window is 60s. Timeouts are 5s per poll, 2s per HTTP request and %s for the runner.", timeout),
 	}
 }
@@ -84,8 +87,8 @@ func check(c validation.Check) validation.Check {
 func Observed(name, manifest string, o validation.Observation) Scenario {
 	s := Scenario{
 		Name: name, Manifest: safeDigest(manifest), Image: safeDigest(o.ImageDigest),
-		Configuration: Unknown,
-		Policy:        check(o.Policy), Readiness: check(o.Readiness), HTTP: check(o.Smoke),
+		Configuration: Unknown, ManifestAllowed: Unknown,
+		Policy: check(o.Policy), Readiness: check(o.Readiness), HTTP: check(o.Smoke),
 		Exit: o.StartupExitCode,
 	}
 	// The sandbox checks the exact mounts and root setting before emitting
@@ -106,6 +109,20 @@ func Observed(name, manifest string, o validation.Observation) Scenario {
 	return s
 }
 
+// PolicyVerified requires both the static check and the observed Pod setting.
+func (s Scenario) PolicyVerified() bool {
+	result, live := "pass", validation.Passed
+	switch s.Name {
+	case "baseline":
+		result, live = "fail", validation.Failed
+	case "candidate-a", "candidate-b":
+	default:
+		return false
+	}
+	return s.ManifestAllowed == validation.Passed && digest.MatchString(s.Manifest) &&
+		s.Kyverno != nil && *s.Kyverno == kyverno.Expected(s.Manifest, result) && s.Policy == live
+}
+
 func (r Report) markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# KubeVerdict · local Kind run `%s`\n\n", r.RunID)
@@ -113,17 +130,24 @@ func (r Report) markdown() string {
 	if r.Failure != "" {
 		fmt.Fprintf(&b, "**Run error** — %s\n\n", r.Failure)
 	}
-	b.WriteString("| Scenario | Policy | Ready | HTTP smoke | Verdict |\n|---|---|---|---|---|\n")
+	b.WriteString("| Scenario | Allowed manifest | Kyverno | Live policy | Ready | HTTP smoke | Verdict |\n|---|---|---|---|---|---|---|\n")
 	for _, s := range r.Scenarios {
 		v := string(s.Verdict)
 		if v == "" {
 			v = "Reference"
 		}
-		fmt.Fprintf(&b, "| %s | %s | %s | %s | **%s** |\n", s.Name, s.Policy, s.Readiness, s.HTTP, v)
+		static := Unknown
+		if s.Kyverno != nil {
+			static = s.Kyverno.Result
+		}
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | **%s** |\n", s.Name, s.ManifestAllowed, static, s.Policy, s.Readiness, s.HTTP, v)
 	}
 	b.WriteString("\nThe baseline should violate the policy while remaining healthy. UNKNOWN means evidence was missing or unreliable. NOT_RUN means a check was skipped.\n")
 	for _, s := range r.Scenarios {
 		fmt.Fprintf(&b, "\n## %s\n\n%s\n\n", s.Name, s.Configuration)
+		if k := s.Kyverno; k != nil {
+			fmt.Fprintf(&b, "- Kyverno `%s` on `%s/%s` — %s\n- Scanned JSON `%s`\n\n", k.Policy, k.Target.Namespace, k.Target.Name, k.Result, k.ManifestDigest)
+		}
 		if s.Reason != "" {
 			fmt.Fprintf(&b, "%s\n\n", s.Reason)
 		}

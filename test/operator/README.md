@@ -72,7 +72,7 @@ Kubernetes context. The outer test has a 20-minute timeout.
 
 ```text
 Disposable control cluster       Trusted Linux host       Disposable experiment cluster
-ValidationRun UID      ────────► local runner ──────────► fixed M1 experiment
+ValidationRun UID      ────────► local runner ──────────► fixed demo experiment
 ValidationRun status   ◄──────── saved summary ◄───────── measurements and teardown
 ```
 
@@ -87,6 +87,8 @@ It never launches a shell or calls Docker.
    the namespace identity, registers a finalizer and marks valid requests `Pending`.
 2. A single local worker polls for accepted requests once per second when
    idle. It checks the request UID and generation before posting progress.
+   The worker runs the local Kyverno CLI against the exact JSON submitted
+   for each Deployment. The controller needs no Kyverno roles or binaries.
    The experiment deadline comes from the specification. The worker reports
    `Running`, `Baseline` and `Candidate` as it observes the sandbox steps.
    Brief intermediate states can be missed between polls.
@@ -152,6 +154,10 @@ may have failed.
 | Interrupted comparison with valid cleanup evidence and receipt | `Inconclusive`, verified cleanup, no automatic rerun |
 | Claim without a valid report and receipt | `Inconclusive`, cleanup unknown, no automatic rerun |
 | Invalid UID or damaged request identity | Error before starting another experiment |
+
+Replays require matching Kyverno and live Pod evidence to return a
+conclusive verdict. Reports from older versions without the Kyverno check
+can still document cleanup. Their decisions replay as `Inconclusive`.
 
 Keep the journal and evidence together. Deleting the journal loses duplicate
 protection. The receipt detects accidental edits within trusted local storage.

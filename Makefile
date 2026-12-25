@@ -41,7 +41,7 @@ help:
 	  'make run           Start the demo on http://127.0.0.1:8080/healthz' \
 	  'make test          Run Go tests' \
 	  'make test-verdict  Show decisions for local evidence fixtures (no cluster)' \
-	  'make kyverno-cli   Install and verify the optional local Kyverno CLI' \
+	  'make kyverno-cli   Install and verify the local Kyverno CLI' \
 	  'make finding       Show the Kyverno finding for the demo baseline' \
 	  'make test-kyverno  Check all three demo manifests with Kyverno (no cluster)' \
 	  'make image         Build the demo with the local Docker engine' \
@@ -49,7 +49,7 @@ help:
 	  'make test-sandbox  Verify isolation in a disposable local Kind cluster' \
 	  'make validate      Evaluate live demo patches in a disposable Kind cluster' \
 	  'make test-patches  Check that the demo reproduces A=FAIL and B=PASS' \
-	  'make test-e2e      Compare two fresh Kind runs and test an unhealthy baseline' \
+	  'make test-e2e      Compare two runs, an unhealthy baseline and a disallowed mount' \
 	  'make generate      Regenerate the ValidationRun CRD and Go deep copies' \
 	  'make verify-api    Check generated files without modifying them' \
 	  'make test-api      Validate the API in a disposable Kind cluster' \
@@ -108,8 +108,9 @@ test-image: image
 test-sandbox: verify-tools
 	bash test/sandbox/run.sh
 
-runner: verify-tools
+runner: verify-tools kyverno-cli
 	@command -v jq >/dev/null || { echo 'Install jq to inspect live Pods.' >&2; exit 1; }
+	$(GO) build -o .tools/bin/finding ./cmd/finding
 	$(GO) build -o .tools/bin/runner ./cmd/runner
 
 validate test-patches: runner

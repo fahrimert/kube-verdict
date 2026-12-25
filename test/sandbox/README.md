@@ -35,10 +35,13 @@ name for inspection. Never publish the temporary kubeconfig.
 
 For the [read-only filesystem experiment](../../docs/experiments/readonly-root-filesystem.md),
 run `make validate` with `jq` installed. This runs the isolation checks first,
-then compares the three demo Deployments and prints verdicts after teardown.
+then checks the allowed manifest changes and runs the local Kyverno CLI on
+each Deployment input before submitting it. Make installs the pinned CLI
+on the first runner build. The runner prints verdicts after teardown.
 Use `make test-patches` to also assert the documented outcomes.
 Use `make test-e2e` for two fresh comparisons and a third run with an
-intentionally unhealthy baseline. All three commands save the local
+intentionally unhealthy baseline, followed by a disallowed mount test.
+All three commands save the local
 results under `reports/<run-id>/`. See
 [Read the evidence](../../docs/experiments/readonly-root-filesystem.md#read-the-evidence)
 for the cleanup status and how to inspect incomplete runs.

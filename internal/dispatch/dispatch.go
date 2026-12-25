@@ -145,7 +145,8 @@ func result(uid, id, receipt string, newRun, failed bool) (Status, error) {
 	if a.Name != "candidate-a" || b.Name != "candidate-b" {
 		return s, errors.New("missing candidate evidence")
 	}
-	conclusive := report.Failure == "" && decided(a.Verdict) && decided(b.Verdict)
+	conclusive := report.Failure == "" && decided(a.Verdict) && decided(b.Verdict) &&
+		report.Scenarios[0].Name == "baseline" && report.Scenarios[0].PolicyVerified() && a.PolicyVerified() && b.PolicyVerified()
 	// A failed execution must never leave a replayable success receipt.
 	if failed && conclusive {
 		return s, errors.New("experiment failed despite conclusive evidence")

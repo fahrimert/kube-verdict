@@ -1,22 +1,25 @@
 #!/usr/bin/env bash
 # Sourced only after run.sh verifies the disposable cluster and network policy.
 
-check_manifests() {
-    local scenario
-    for scenario in baseline candidate-a candidate-b; do
-        k -n "$ns" create --dry-run=client -f "deploy/demo/$scenario.yaml" -o json > "$dir/$scenario.json"
-    done
-    # Reject unrelated changes before deploying either candidate.
+# Allow only the two documented changes relative to the trusted demo.
+# Read the same three JSON strings that will be scanned and submitted.
+allowed_manifests() {
     jq -e -s '
         .[0] as $base | .[1] as $a | .[2] as $b |
-        ($base.spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem == false)
+        $base.spec.template.spec as $pod |
+        (length == 3) and
+        ($pod.containers | length == 1) and
+        ($pod.automountServiceAccountToken == false) and
+        ($pod.containers[0].securityContext.readOnlyRootFilesystem == false) and
+        ($pod.containers[0].securityContext.allowPrivilegeEscalation == false) and
+        ($pod.containers[0].securityContext.capabilities.drop == ["ALL"]) and
+        (($pod.containers[0].securityContext.privileged // false) == false) and
+        (($pod.containers[0].volumeMounts // []) == []) and
+        (($pod.volumes // []) == [])
         and ($a == ($base | .spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem = true))
         and ($b == ($a | .spec.template.spec.containers[0].volumeMounts = [{"name":"tmp","mountPath":"/tmp"}]
                       | .spec.template.spec.volumes = [{"name":"tmp","emptyDir":{"medium":"Memory","sizeLimit":"16Mi"}}]))
-    ' "$dir/baseline.json" "$dir/candidate-a.json" "$dir/candidate-b.json" >/dev/null || {
-        echo "Unexpected manifest difference" >&2
-        return 1
-    }
+    ' >/dev/null
 }
 
 # Read the admitted Pod, not just the requested Deployment template.
@@ -42,12 +45,30 @@ compare_patches() {
     local scenario deadline pod uid image_id ready restarts exit_code checks check_status manifest
     local snapshot="$dir/pod.json"
     local check_ok=$'/healthz 200 ok\n/readyz 200 ok\n/smoke 200 ok'
-    check_manifests
+    local -A inputs
+    local assessment expected
+    for scenario in baseline candidate-a candidate-b; do
+        inputs[$scenario]=$(k -n "$ns" create --dry-run=client -f "deploy/demo/$scenario.yaml" -o json)
+    done
+    readonly -A inputs
+    if ! printf '%s\n' "${inputs[baseline]}" "${inputs[candidate-a]}" "${inputs[candidate-b]}" | allowed_manifests; then
+        echo "Unexpected manifest difference" >&2
+        return 41
+    fi
     for scenario in baseline candidate-a candidate-b; do
         echo "=== $scenario ==="
         printf '%s\n' "$scenario" > "$dir/phase"
-        manifest=$(sha256sum < "$dir/$scenario.json")
-        k -n "$ns" create -f "$dir/$scenario.json"
+        # No file is reopened between scanning and creating the Deployment.
+        manifest=$(printf '%s' "${inputs[$scenario]}" | sha256sum)
+        manifest="sha256:${manifest%% *}"
+        expected=pass
+        if [[ $scenario == baseline ]]; then expected=fail; fi
+        assessment=$(printf '%s' "${inputs[$scenario]}" | .tools/bin/finding -stdin) || return 42
+        jq -es --arg digest "$manifest" --arg expected "$expected" '
+            length == 1 and .[0].manifest_digest == $digest and .[0].policy_result == $expected
+        ' <<< "$assessment" >/dev/null || return 42
+        echo "Kyverno $scenario: $expected ($manifest)"
+        printf '%s' "${inputs[$scenario]}" | k -n "$ns" create -f -
         # Observe the same two outcomes for every case: ready or terminated.
         deadline=$((SECONDS + 60))
         while true; do
@@ -95,10 +116,11 @@ compare_patches() {
                 and any(.status.conditions[]?; .type == "Ready" and .status == "True")
             ' >/dev/null || { echo "$scenario: unstable Pod" >&2; return 1; }
         fi
-        jq -c --arg scenario "$scenario" --argjson ready "$ready" --arg manifest "sha256:${manifest%% *}" \
+        jq -c --arg scenario "$scenario" --argjson ready "$ready" --arg manifest "$manifest" --argjson kyverno "$assessment" \
             --argjson exitCode "${exit_code:-null}" --rawfile logs "$dir/startup.log" \
             --argjson checkStatus "$check_status" --arg checks "$checks" '
-            {scenario: $scenario, manifest: $manifest, uid: .metadata.uid, image: .status.containerStatuses[0].imageID,
+            {scenario: $scenario, manifest: $manifest, kyverno: $kyverno, manifestAllowed: true,
+             uid: .metadata.uid, image: .status.containerStatuses[0].imageID,
              readOnly: .spec.containers[0].securityContext.readOnlyRootFilesystem,
              ready: $ready, exitCode: $exitCode, logs: $logs, checkStatus: $checkStatus, checks: $checks}
         ' "$snapshot" >&3

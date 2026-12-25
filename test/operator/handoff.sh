@@ -110,7 +110,9 @@ test_handoff() {
     replay=$(.tools/bin/runner -request-uid "$uid")
     jq -e --arg id "$id" '.run_id==$id and .phase=="Completed" and
         .candidate_a=="FAIL" and .candidate_b=="PASS"' <<< "$replay" >/dev/null
-    jq -e '.cleanup=="VERIFIED" and (.criteria | contains("8m0s for the runner"))' \
+    jq -e '.cleanup=="VERIFIED" and (.criteria | contains("8m0s for the runner")) and
+        [.scenarios[].kyverno.policy_result]==["fail","pass","pass"] and
+        all(.scenarios[]; .manifest_allowed=="PASSED" and .kyverno.manifest_digest==.manifest_digest)' \
         "reports/$id/evidence.json" >/dev/null
     check_cleanup "$id"
     echo "Verified one experiment across a controller restart: $replay"

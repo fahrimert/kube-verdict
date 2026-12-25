@@ -54,9 +54,9 @@ remaining checks are expected. Check the final exit code of Make.
 
 ## Check the same manifests with Kyverno
 
-After `make tools`, use the optional local [Kyverno CLI](https://kyverno.io/docs/subprojects/kyverno-cli/)
+After `make tools`, use the local [Kyverno CLI](https://kyverno.io/docs/subprojects/kyverno-cli/)
 to check the [read-only root policy](config/kyverno/require-readonly-root.yaml).
-The first run downloads [v1.20.0](https://github.com/kyverno/kyverno/releases/tag/v1.20.0)
+The first scan or runner build downloads [v1.20.0](https://github.com/kyverno/kyverno/releases/tag/v1.20.0)
 under `.tools/` and checks both the archive and binary against pinned SHA-256
 digests. These checks need neither a Kubernetes cluster nor Docker.
 
@@ -70,25 +70,28 @@ can report `"policy_result":"fail"`. This means the demo Deployment violates
 the policy. A command error or ambiguous report stops the scan without
 producing an assessment.
 
-| Manifest | Kyverno checks the root filesystem | Separate Kind experiment |
+| Manifest | Kyverno checks the root filesystem | Kind experiment |
 |---|---|---|
 | Baseline | `fail` | Server starts |
 | A | `pass` | Server exits while writing to `/tmp` |
 | B | `pass` | Server starts and passes HTTP checks |
 
-`make test-kyverno` checks all three local manifests. Run `make test-patches`
-with the images above to compare the runtime behavior. The two checks run
-independently. The operator does not yet consume Kyverno results.
+`make test-kyverno` checks all three local manifests without running the
+application. For the combined test, use `make test-patches` with the images
+above, or `make test-handoff` to exercise the same checks through the operator.
+Both paths run Kyverno on the host before creating each Deployment.
 
 The [reader](internal/kyverno/report.go) accepts a single CLI
 `openreports.io/v1alpha1` ClusterReport result for the fixed
 [ValidatingPolicy](https://kyverno.io/docs/policy-types/validating-policy/)
 and `apps/v1` Deployment `kube-verdict-test/demo`. It checks the source,
 rule, resource identity, summary, exit code and actual setting. It omits
-the raw message. The digest identifies the exact JSON sent to Kyverno
-after applying the demo namespace. The Kind runner separately hashes its
-own deployment input. The scanner does not read in-cluster reports or
-create a ValidationRun.
+the raw message. The runner builds the Deployment JSON once, checks that
+the candidates change only the permitted fields and sends the same bytes
+to Kyverno and `kubectl create`. A missing or inconsistent check prevents
+a positive verdict. The standalone scan can use different JSON formatting,
+so compare digests within the same run. Kyverno runs locally and does not
+watch in-cluster policy reports.
 
 ## How a request runs
 
@@ -105,7 +108,8 @@ ValidationRun + controller  <--> local Go worker     ---> baseline, patch A, pat
 2. The [worker](cmd/runner/worker.go) records the request UID and run ID
    before creating a separate Kind cluster. Docker access stays on the host.
 3. The [sandbox](test/sandbox/README.md) checks selected TCP paths, applies
-   the network policy and runs each Deployment in turn. The runner checks
+   the network policy, verifies each manifest with Kyverno and runs each
+   Deployment in turn. The runner checks
    the live Pod settings and startup, readiness, and HTTP 200 with body `ok`
    on `/healthz`, `/readyz` and `/smoke` where the app starts.
 4. The worker tears down the experiment and saves evidence. The controller
@@ -121,8 +125,14 @@ Reports stay on the host after the disposable clusters are gone.
 ```sh
 read -r -p 'Run ID from the demo: ' id
 cat "reports/$id/report.md"
-jq '{run_id, cleanup, run_error, scenarios: [.scenarios[] | {name, readiness, http_smoke, verdict, reason}]}' "reports/$id/evidence.json"
+jq '{run_id, cleanup, run_error, scenarios: [.scenarios[] | {name, manifest_allowed, kyverno: .kyverno.policy_result, policy, readiness, http_smoke, verdict, reason}]}' "reports/$id/evidence.json"
 ```
+
+In the report, `manifest_allowed` records the comparison with the permitted
+demo changes. `kyverno.policy_result` covers the static policy and `policy`
+records the observed live Pod setting. The baseline must violate the policy
+and run successfully. Both candidate checks must pass before a working
+application can receive `PASS`.
 
 A request UID gets one attempt per intact local journal. On restart the
 worker checks the saved run ID and report checksum. It can recover a result
@@ -145,7 +155,7 @@ The network checks cover specific paths and do not prove complete isolation.
 | `make verify-api` | Check generated API files for drift |
 | `make test-api` | Verify the CRD and its status rules in a disposable cluster |
 | `make validate` | Compare both patches once without the operator |
-| `make test-e2e` | Repeat the comparison twice and exercise an unhealthy baseline |
+| `make test-e2e` | Repeat the comparison, then test an unhealthy baseline and a disallowed mount |
 
 See the [experiment notes](docs/experiments/readonly-root-filesystem.md)
 for measurement details and the [project plan](PLANS.md) for milestones.

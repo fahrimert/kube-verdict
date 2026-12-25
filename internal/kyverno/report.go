@@ -33,6 +33,16 @@ type Assessment struct {
 	Result         string `json:"policy_result"`
 }
 
+// Expected describes the exact normalized record for a demo manifest.
+// Compare it to the scanner output before accepting a sandbox observation.
+func Expected(digest, result string) Assessment {
+	return Assessment{
+		Source: "kyverno", Policy: policy, Target: Target{"apps/v1", "Deployment", namespace, "demo"}, Container: "demo",
+		Field:          "spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem",
+		ManifestDigest: digest, Result: result,
+	}
+}
+
 type report struct {
 	APIVersion string         `json:"apiVersion"`
 	Kind       string         `json:"kind"`
@@ -86,9 +96,5 @@ func Normalize(manifest, output []byte, exit int) (Assessment, error) {
 			return Assessment{}, errors.New("conflicting Kyverno report summary")
 		}
 	}
-	return Assessment{
-		Source: "kyverno", Policy: policy, Target: target, Container: "demo",
-		Field:          "spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem",
-		ManifestDigest: fmt.Sprintf("sha256:%x", sha256.Sum256(manifest)), Result: result.Result,
-	}, nil
+	return Expected(fmt.Sprintf("sha256:%x", sha256.Sum256(manifest)), result.Result), nil
 }

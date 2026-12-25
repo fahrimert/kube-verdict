@@ -27,6 +27,16 @@ expected security settings and mounts.
 | [Candidate A](../../deploy/demo/candidate-a.yaml) | Yes | None | Exit 1 during startup. HTTP checks could not run. |
 | [Candidate B](../../deploy/demo/candidate-b.yaml) | Yes | 16 MiB memory-backed `emptyDir` at `/tmp` | Ready. All three HTTP checks returned 200 and `ok`. |
 
+The sandbox prepares three JSON inputs using a client-side dry run. It allows
+only the read-only flag change for A and the additional 16 MiB memory-backed
+`emptyDir` mounted at `/tmp` for B. The trusted baseline and both candidates
+must have the expected relationship before any of these Deployments can run.
+For each scenario the local Kyverno CLI scans the in-memory JSON. The expected
+result is `fail` for the baseline and `pass` for both candidates. The sandbox
+hashes the same bytes independently, verifies the result and digest, then
+pipes those bytes to kubectl. These checks cover the input to kubectl.
+Kubernetes may default or mutate objects, so the live Pod checks still run.
+
 The Go runner launches the existing sandbox script. After successful cleanup
 it reads the live observations and evaluates each candidate against the same
 baseline. It recognizes the demo's read-only startup failure only when the
@@ -38,7 +48,7 @@ measurements yield `INCONCLUSIVE`.
 |---|---|
 | `make validate` | Both candidates received a conclusive decision. A rejected candidate can produce `FAIL` in a successful run. |
 | `make test-patches` | The live run also reproduced the documented decisions, A = `FAIL` and B = `PASS`. |
-| `make test-e2e` | Two independent runs agreed on the expected results, an unhealthy baseline stopped a third run and all three sandboxes were removed. |
+| `make test-e2e` | Two independent runs agreed, the unhealthy baseline and disallowed mount were caught, and all four sandboxes were removed. |
 
 Use `make test-verdict` to exercise only the decision rules offline.
 
@@ -52,7 +62,7 @@ removed during teardown.
 ## Repeat the experiment
 
 Run `make test-e2e` with the same local images and tools. The [test script](../../test/e2e/run.sh)
-starts three single-node Kind clusters in sequence. Each run gets a fresh
+starts four single-node Kind clusters in sequence. Each run gets a fresh
 Docker bridge, kubeconfig and report directory on the same host.
 
 1. Establish a healthy baseline and test both candidates.
@@ -65,6 +75,9 @@ Docker bridge, kubeconfig and report directory on the same host.
    with code 1 before serving HTTP. The runner must skip both patches, report
    two `INCONCLUSIVE` decisions and return a nonzero exit status. The test
    checks this specific failure before accepting the run.
+4. Move the writable mount in a temporary copy of B to `/unexpected`.
+   This violates the allowed changes even though the read-only flag is
+   still set. The harness must reject the comparison before deployment.
 
 For every run the script checks the Markdown table against the JSON, requires
 verified cleanup and queries Docker for the run's node, probe target and
@@ -83,7 +96,9 @@ jq -r '[.run_id, .cleanup, (.scenarios[] | select(.verdict) | .verdict)] | @tsv'
 ```
 
 The run ID doubles as the local Kind cluster name. Manifest digests cover
-the Deployment JSON passed to kubectl. Image digests come from Pod status.
+the Deployment JSON passed to kubectl. Compare `manifest_digest` with
+`kyverno.manifest_digest` for each observed scenario. Image digests come
+from Pod status.
 The runner records recognized startup failures as categories and omits raw
 logs, command output and kubeconfig data. Generated files stay local and
 are ignored by Git.

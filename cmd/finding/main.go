@@ -1,4 +1,4 @@
-// Command finding evaluates the repository's demo baseline without a cluster.
+// Command finding evaluates one demo Deployment without a cluster.
 package main
 
 import (
@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -18,7 +19,23 @@ import (
 )
 
 func main() {
-	finding, err := scan(context.Background(), "deploy/demo/baseline.yaml")
+	stdin := flag.Bool("stdin", false, "check the exact Deployment JSON supplied by the sandbox")
+	flag.Parse()
+	var finding kyverno.Assessment
+	var err error
+	if *stdin {
+		const limit = 1 << 20
+		var data []byte
+		data, err = io.ReadAll(io.LimitReader(os.Stdin, limit+1))
+		if err == nil && len(data) > limit {
+			err = errors.New("demo Deployment exceeds input limit")
+		}
+		if err == nil {
+			finding, err = evaluate(context.Background(), data)
+		}
+	} else {
+		finding, err = scan(context.Background(), "deploy/demo/baseline.yaml")
+	}
 	if err == nil {
 		err = json.NewEncoder(os.Stdout).Encode(finding)
 	}
@@ -38,6 +55,10 @@ func scan(parent context.Context, path string) (kyverno.Assessment, error) {
 	if err != nil {
 		return kyverno.Assessment{}, err
 	}
+	return evaluate(parent, manifest)
+}
+
+func evaluate(parent context.Context, manifest []byte) (kyverno.Assessment, error) {
 	// Use one fixed policy, one in-memory resource and no ambient cluster.
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
