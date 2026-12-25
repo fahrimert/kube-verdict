@@ -18,7 +18,13 @@ import (
 	"github.com/fahrimert/kube-verdict/internal/validation"
 )
 
+type options struct {
+	expectDemo bool
+	feedback   bool
+}
+
 func main() {
+	feedback := flag.Bool("feedback", false, "generate one local revision only for a verified read-only /tmp failure")
 	worker := flag.Bool("worker", false, "process accepted ValidationRuns from a verified local control plane")
 	controlName := flag.String("control-name", "", "verified local Kind control cluster")
 	namespaceUID := flag.String("namespace-uid", "", "verified UID of kv-requests")
@@ -32,7 +38,8 @@ func main() {
 	flag.Parse()
 	var err error
 	switch {
-	case flag.NArg() != 0 || (requested && *expectDemo) || (*worker && (requested || *expectDemo)) ||
+	case flag.NArg() != 0 || (requested && *worker) ||
+		((*feedback || *expectDemo) && (requested || *worker)) ||
 		(!*worker && (*controlName != "" || *namespaceUID != "")):
 		flag.Usage()
 		os.Exit(2)
@@ -43,7 +50,7 @@ func main() {
 	case requested:
 		var status dispatch.Status
 		status, err = dispatch.Once(uid, func(id string) error {
-			return runExperiment(id, false, os.Stderr)
+			return runExperiment(id, options{}, os.Stderr)
 		})
 		if status.UID != "" {
 			if writeErr := json.NewEncoder(os.Stdout).Encode(status); writeErr != nil {
@@ -52,7 +59,7 @@ func main() {
 			}
 		}
 	default:
-		err = run(*expectDemo, os.Stdout)
+		err = runExperiment(dispatch.NewID(), options{expectDemo: *expectDemo, feedback: *feedback}, os.Stdout)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -60,19 +67,15 @@ func main() {
 	}
 }
 
-func run(expectDemo bool, out io.Writer) error {
-	return runExperiment(dispatch.NewID(), expectDemo, out)
-}
-
-func runExperiment(id string, expectDemo bool, out io.Writer) error {
+func runExperiment(id string, opts options, out io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	_, err := experiment(ctx, id, evidence.RunTimeout, expectDemo, out)
+	_, err := experiment(ctx, id, evidence.RunTimeout, opts, out)
 	return err
 }
 
 // Return a nonempty report only if its evidence bundle was published.
-func experiment(parent context.Context, id string, timeout time.Duration, expectDemo bool, out io.Writer) (evidence.Report, error) {
+func experiment(parent context.Context, id string, timeout time.Duration, opts options, out io.Writer) (evidence.Report, error) {
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
@@ -82,7 +85,14 @@ func experiment(parent context.Context, id string, timeout time.Duration, expect
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 5 * time.Minute
 	cmd.Stderr = os.Stderr
-	data, sandboxErr := cmd.Output()
+	var data []byte
+	var sandboxErr error
+	if opts.feedback {
+		report.Feedback = &evidence.Feedback{}
+		data, sandboxErr = runFeedback(cmd, report.Feedback)
+	} else {
+		data, sandboxErr = cmd.Output()
+	}
 	if ctx.Err() != nil {
 		sandboxErr = ctx.Err()
 	}
@@ -103,7 +113,7 @@ func experiment(parent context.Context, id string, timeout time.Duration, expect
 	if results[0].Verdict == validation.Inconclusive || results[1].Verdict == validation.Inconclusive {
 		return report, fmt.Errorf("incomplete comparison")
 	}
-	if expectDemo && (results[0].Verdict != validation.Fail || results[1].Verdict != validation.Pass) {
+	if opts.expectDemo && (results[0].Verdict != validation.Fail || results[1].Verdict != validation.Pass) {
 		return report, fmt.Errorf("unexpected demo outcomes")
 	}
 	return report, nil

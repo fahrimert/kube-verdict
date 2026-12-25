@@ -7,22 +7,41 @@ check_live_pod() {
         { echo "$1: unexpected live Pod configuration" >&2; return 1; }
 }
 
+check_candidates() {
+    printf '%s\n' "$@" |
+        jq -L test/sandbox -es 'include "demo"; allowed_manifests' >/dev/null
+}
+
 compare_patches() {
     local scenario deadline pod uid image_id ready restarts exit_code checks check_status manifest
     local snapshot="$dir/pod.json"
     local check_ok=$'/healthz 200 ok\n/readyz 200 ok\n/smoke 200 ok'
     local -A inputs
-    local assessment expected
-    for scenario in baseline candidate-a candidate-b; do
-        inputs[$scenario]=$(k -n "$ns" create --dry-run=client -f "deploy/demo/$scenario.yaml" -o json)
-    done
-    readonly -A inputs
-    if ! printf '%s\n' "${inputs[baseline]}" "${inputs[candidate-a]}" "${inputs[candidate-b]}" |
-        jq -L test/sandbox -es 'include "demo"; allowed_manifests' >/dev/null; then
-        echo "Unexpected manifest difference" >&2
-        return 41
+    local assessment expected revision
+    inputs[baseline]=$(k -n "$ns" create --dry-run=client -f deploy/demo/baseline.yaml -o json)
+    if [[ $1 == feedback ]]; then
+        inputs[candidate-a]=$(.tools/bin/propose < deploy/proposals/candidate-a.json |
+            k -n "$ns" create --dry-run=client -f - -o json) || return 41
+        printf '%s\n' "${inputs[baseline]}" "${inputs[candidate-a]}" |
+            jq -L test/sandbox -es 'include "demo"; allowed_initial' >/dev/null || return 41
+    else
+        for scenario in candidate-a candidate-b; do
+            inputs[$scenario]=$(k -n "$ns" create --dry-run=client -f "deploy/demo/$scenario.yaml" -o json)
+        done
+        check_candidates "${inputs[baseline]}" "${inputs[candidate-a]}" "${inputs[candidate-b]}" || return 41
+        readonly -A inputs
     fi
     for scenario in baseline candidate-a candidate-b; do
+        if [[ $1 == feedback && $scenario == candidate-b ]]; then
+            # No second candidate exists until the runner verifies A's failure.
+            IFS= read -r -t 15 -u 4 revision || return 43
+            exec 4<&-
+            inputs[candidate-b]=$(printf '%s' "$revision" | .tools/bin/propose |
+                k -n "$ns" create --dry-run=client -f - -o json) || return 41
+            check_candidates "${inputs[baseline]}" "${inputs[candidate-a]}" "${inputs[candidate-b]}" || return 41
+            readonly -A inputs
+            echo "Testing the single local revision"
+        fi
         echo "=== $scenario ==="
         printf '%s\n' "$scenario" > "$dir/phase"
         # No file is reopened between scanning and creating the Deployment.

@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 25 Aralık 2026 — M4.1 tamamlandı. [Yerel önerilerden](README.md#generate-a-candidate-locally) üretilen A ve B yamaları Kind deneyinde elle hazırlanmış örneklerle aynı sonuçları verdi. Henüz bir yapay zekâ sağlayıcısı kullanılmıyor.
+**Durum** 25 Aralık 2026 — M4.2 tamamlandı. [Yerel geri bildirim deneyi](README.md#try-a-single-local-revision) doğrulanmış bir `/tmp` hatası üzerine tek düzeltme üretiyor ve aynı Kind ortamında yeniden test ediyor. Henüz bir yapay zekâ sağlayıcısı kullanılmıyor.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -425,12 +425,24 @@ Dokuz geçici Kind ortamının temizlendiği doğrulandı. `make test`, `make te
 
 **Canlı karşılaştırma** `make test-e2e` içinde elle hazırlanan örneklerle (`kv-92ef36e413d8`) üretilen örneklerin (`kv-9a876edbd806`) manifest ve imaj özetleri, ölçümleri ve kararları eşleşti. Deney kimliği ve zamanları karşılaştırmaya dahil edilmedi. Sağlıksız başlangıçta adaylar atlandı. İzin dışı dizin ve grup değişiklikleri kurulumdan önce durduruldu. Beş geçici ortamın temizliği doğrulandı. Operatör akışı değişmediği için bu adımda `make test-handoff` yeniden çalıştırılmadı.
 
-**Sınırlar** `make propose` yalnızca aday üretir. Canlı karşılaştırma mevcut izin, Kyverno ve işlevsellik kontrollerini kullanır. Operatör ve `make validate` hâlâ sabit demo dosyalarını okur. Dış servis, otomatik hata geri bildirimi ve yeniden deneme henüz yok.
+**M4.1 sınırları** `make propose` yalnızca aday üretir. Bu adımda iki öneri de önceden hazırlandı.
+
+#### M4.2 — Doğrulanmış hatadan tek düzeltme üretme (tamamlandı)
+
+`make test-feedback` başlangıç uygulamasını ve [ilk öneriden](deploy/proposals/candidate-a.json) üretilen A'yı çalıştırıyor. [Çalıştırıcı](cmd/runner/feedback.go) ölçümler gelirken karar motorunu kullanıyor. Sağlıklı başlangıç, eşleşen imaj, doğrulanmış politika ve A'nın salt okunur `/tmp` hatasıyla açılışta çıkması birlikte doğrulanırsa [yerel kurala](internal/proposal/revise.go) yalnızca `READ_ONLY_TMP` kategorisini veriyor. Ham log, hata metni ve kaynak kimlikleri kurala aktarılmıyor.
+
+Çalıştırıcı en fazla bir öneri gönderip kanalı kapatıyor. Deney betiği A'yı kaldırdıktan sonra yanıtı en fazla 15 saniye bekliyor. B'nin hazır dosyası okunmuyor. Düzeltme aynı iki alanlı şemadan geçiyor. Kök dosya sistemi salt okunur kalıyor ve yalnız `/tmp` için 16 MiB bellek alanı ekleniyor. Manifest karşılaştırması, Kyverno, canlı Pod ve HTTP kontrolleri yeniden çalışıyor. Son rapor temizlikten sonra yazılıyor. `feedback.trigger` ve `feedback.revisions` alanları düzeltmenin gerekçesini ve gönderilen öneri sayısını gösteriyor.
+
+**Kanıt** `kv-a8e9fadc2571` ve `kv-0ed49290b27d` deneylerinin raporları kimlik ve zamanlar dışında eşleşti. Her ikisinde de A çıkış kodu 1 ile FAIL aldı. Tek düzeltmeden sonra B, Kyverno ve üç HTTP kontrolünü geçerek PASS aldı. Yerel testlerde A başarılı olduğunda, hata belirsizken veya politika kanıtı eksikken düzeltme istenmedi. B'nin de başarısız olduğu örnekte üçüncü deneme yapılmadı. Sonucu doğrulanmamış veya istenmeden gelen B için PASS üretilmedi.
+
+**Kontroller** İki `make test-feedback` deneyinin yanında `make test-e2e` ve `make test-handoff` geçti. Sabit ve üretilmiş yamaların karşılaştırması, sağlıksız başlangıç, izin dışı değişiklikler, yeniden başlatma ve iptal denetlendi. 11 geçici Kind ortamının temizliği doğrulandı. `make test`, `make test-kyverno`, `make test-proposals`, entegrasyon testleriyle yarış denetimi, `go vet`, derleme, modül, biçim, Bash sözdizimi ve `make verify-api` geçti.
+
+**Sınırlar** Bu özellik terminalde açıkça seçilen bir deney. Operatör ve `make validate` sabit dosyaları kullanıyor. Düzeltme yalnızca tanımlı hata kategorisine göre yerel bir kuralla seçiliyor. Başka bir hata için otomatik yama veya dış servis çağrısı yok.
 
 **Kabul kontrolleri**
 
 - [x] Yerel önerilerden sınırlı, sağlayıcıdan bağımsız aday üretimi.
-- [ ] Redakte edilmiş hata kanıtıyla revizyon önerisi; strict schema, izinli alanlar, politika kontrolü, maksimum deneme sayısı.
+- [x] Yerel kuralda yalnız doğrulanmış hata kategorisini kullan. Şemayı, izinli alanları, politikayı ve tek düzeltme sınırını denetle.
 - [ ] Başarısız yamanın güvenlik kontrolünü gevşeterek başarı hilesine dönmesini engelle; AI'nin karar vermemesini test et.
 - [ ] Tek turlu ve geri bildirimli yaklaşımları aynı koşullarda karşılaştır; gerçekleşmeyen ölçümü yazma.
 
@@ -450,7 +462,7 @@ Dokuz geçici Kind ortamının temizlendiği doğrulandı. `make test`, `make te
 
 ## 5. Açık kararlar
 
-- AI sağlayıcısı, retry limitleri, performans threshold'ları: ilgili aşamada seçilecek.
+- AI sağlayıcısı ve performans eşikleri ilgili aşamada seçilecek. M4.2 yerel deneyinde ilk yamadan sonra en fazla bir düzeltme var.
 
 ## 6. İlerleme ve karar kaydı
 
@@ -478,5 +490,6 @@ Dokuz geçici Kind ortamının temizlendiği doğrulandı. `make test`, `make te
 | 2026-12-25 | M3.2 tamamlandı | Kyverno ve Kind aynı manifestle çalıştı. Politika ve uygulama sonuçları tek raporda birleşti. İzin dışı dizin değişikliği kurulumdan önce engellendi. |
 | 2026-12-25 | M3.3 ve M3 tamamlandı | 12 yerel güvenlik örneği ve beş uçtan uca deney geçti. Ortak ayar değişiklikleri kurulumdan önce yakalandı. Operatör sonuçları terminalle eşleşti. |
 | 2026-12-25 | M4.1 tamamlandı | İki alanlı yerel önerilerden A ve B üretildi. Ayrı Kind ortamlarında sabit ve üretilen yamaların kanıtları eşleşti. |
+| 2026-12-25 | M4.2 tamamlandı | A'nın doğrulanmış hatası tek düzeltme tetikledi. B yeniden test edildi. Belirsiz hata ve deneme sınırı yerel testlerde doğrulandı. |
 
-**Sıradaki adım** M4.2 kapsamında doğrulanmış hata kategorisinden sınırlı bir düzeltme önerisi üretmeyi yerel olarak dene. Ham logları aktarma. Deneme sınırını ve belirsiz sonuçta durma davranışını test et.
+**Sıradaki adım** M4.3 kapsamında güvenlik kuralını gevşeten, yetki isteyen veya kendi kararını yazan önerilerin geri bildirim akışında kuruluma ulaşamadığını doğrula. Dış model bağlamadan yerel örneklerle başla.

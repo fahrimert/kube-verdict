@@ -65,7 +65,7 @@ esac
 				t.Fatal(err)
 			}
 			var out bytes.Buffer
-			err := run(tc.expectDemo, &out)
+			err := runExperiment("kv-111111111111", options{expectDemo: tc.expectDemo}, &out)
 			if (err != nil) != tc.wantError {
 				t.Fatalf("unexpected result: %v, %q", err, out.String())
 			}

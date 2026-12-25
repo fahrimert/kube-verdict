@@ -14,6 +14,7 @@ import (
 	"github.com/fahrimert/kube-verdict/internal/evidence"
 	"github.com/fahrimert/kube-verdict/internal/kyverno"
 	"github.com/fahrimert/kube-verdict/internal/validation"
+	kjson "sigs.k8s.io/json"
 )
 
 // The sandbox emits one record after checking each live Pod against its
@@ -78,26 +79,56 @@ func (r record) observation() validation.Observation {
 var scenarios = [...]string{"baseline", "candidate-a", "candidate-b"}
 
 // Preserve the valid prefix for diagnostics if the sandbox stopped early.
-func readObservations(data []byte) ([3]record, error) {
-	var records [3]record
+func readObservations(data []byte, records []record) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
 	seen := make(map[string]bool)
-	for i, name := range scenarios {
+	for i := range records {
+		var raw json.RawMessage
 		var r record
-		if err := decoder.Decode(&r); err != nil {
-			return records, fmt.Errorf("missing or malformed observation for %s", name)
+		if err := decoder.Decode(&raw); err != nil {
+			return fmt.Errorf("missing observation for %s", scenarios[i])
 		}
-		if r.Scenario != name || r.UID == "" || seen[r.UID] {
-			return records, fmt.Errorf("unexpected scenario or Pod identity for %s", name)
+		if strict, err := kjson.UnmarshalStrict(raw, &r); err != nil || len(strict) != 0 {
+			return fmt.Errorf("malformed observation for %s", scenarios[i])
+		}
+		if r.Scenario != scenarios[i] || r.UID == "" || seen[r.UID] {
+			return fmt.Errorf("unexpected scenario or Pod identity for %s", scenarios[i])
 		}
 		seen[r.UID] = true
 		records[i] = r
 	}
 	if decoder.Decode(new(any)) != io.EOF {
-		return records, errors.New("unexpected extra sandbox output")
+		return errors.New("unexpected extra sandbox output")
 	}
-	return records, nil
+	return nil
+}
+
+func (r record) scenario(name string) evidence.Scenario {
+	s := evidence.Observed(name, r.Manifest, r.observation())
+	if r.ManifestAllowed {
+		s.ManifestAllowed = validation.Passed
+	}
+	expected := "pass"
+	if name == "baseline" {
+		expected = "fail"
+	}
+	if s.Manifest != evidence.Unknown && r.Kyverno == kyverno.Expected(s.Manifest, expected) {
+		s.Kyverno = &r.Kyverno
+	}
+	return s
+}
+
+func compare(base, candidate record) validation.Decision {
+	if !base.scenario("baseline").PolicyVerified() || !candidate.scenario(candidate.Scenario).PolicyVerified() ||
+		candidate.Manifest == base.Manifest {
+		return validation.Decision{Verdict: validation.Inconclusive, Reason: "Missing or inconsistent manifest, Kyverno or live policy evidence."}
+	}
+	return validation.Evaluate(validation.Evidence{
+		EnvironmentVerified: true, // The sandbox checks isolation before emitting observations.
+		CandidateApplied:    true,
+		Baseline:            base.observation(),
+		Candidate:           candidate.observation(),
+	})
 }
 
 func evaluateRun(report *evidence.Report, data []byte, sandboxErr error) {
@@ -108,25 +139,18 @@ func evaluateRun(report *evidence.Report, data []byte, sandboxErr error) {
 	if cleaned {
 		report.Cleanup = evidence.Verified
 	}
-	records, err := readObservations(data)
-	var observations [3]validation.Observation
-	for i, name := range scenarios {
-		r := records[i]
-		observations[i] = r.observation()
-		s := evidence.Observed(name, r.Manifest, observations[i])
-		if r.ManifestAllowed {
-			s.ManifestAllowed = validation.Passed
-		}
-		expected := "pass"
-		if i == 0 {
-			expected = "fail"
-		}
-		if s.Manifest != evidence.Unknown && r.Kyverno == kyverno.Expected(s.Manifest, expected) {
-			s.Kyverno = &r.Kyverno
-		}
-		report.Scenarios[i] = s
-	}
+	var records [3]record
 	var exit *exec.ExitError
+	stopped := report.Feedback != nil && report.Feedback.Revisions == 0 &&
+		errors.As(sandboxErr, &exit) && exit.ExitCode() == 43
+	count := len(records)
+	if stopped {
+		count = 2
+	}
+	err := readObservations(data, records[:count])
+	for i, name := range scenarios {
+		report.Scenarios[i] = records[i].scenario(name)
+	}
 	switch {
 	case !cleaned:
 		report.Failure = "Sandbox cleanup could not be verified."
@@ -140,10 +164,14 @@ func evaluateRun(report *evidence.Report, data []byte, sandboxErr error) {
 		report.Failure = "Kyverno could not confirm the expected policy result for the Deployment."
 	case sandboxErr != nil && records[0].Scenario == "":
 		report.Failure = "Sandbox failed before a baseline could be verified."
-	case sandboxErr != nil && records[1].Scenario == "" && (observations[0].Readiness != validation.Passed || observations[0].Smoke != validation.Passed):
+	case sandboxErr != nil && records[1].Scenario == "" && (report.Scenarios[0].Readiness != validation.Passed || report.Scenarios[0].HTTP != validation.Passed):
 		report.Failure = "Baseline health was not confirmed. Candidates were skipped."
 	case err != nil:
 		report.Failure = err.Error()
+	case stopped:
+		// The runner closed the reply channel without requesting a revision.
+	case report.Feedback != nil && report.Feedback.Revisions != 1:
+		report.Failure = "The sandbox ran without an authorized revision."
 	case sandboxErr != nil:
 		report.Failure = "The sandbox did not complete successfully."
 	}
@@ -153,16 +181,11 @@ func evaluateRun(report *evidence.Report, data []byte, sandboxErr error) {
 			s.Verdict, s.Reason = validation.Inconclusive, report.Failure
 			continue
 		}
-		if !report.Scenarios[0].PolicyVerified() || !s.PolicyVerified() {
-			s.Verdict, s.Reason = validation.Inconclusive, "Missing or inconsistent manifest, Kyverno or live policy evidence."
+		if i >= count {
+			s.Verdict, s.Reason = validation.Inconclusive, "No revision was requested. Candidate B was skipped."
 			continue
 		}
-		d := validation.Evaluate(validation.Evidence{
-			EnvironmentVerified: true, // Run and cleanup checks succeeded.
-			CandidateApplied:    true, // The sandbox rejects mismatched live Pods.
-			Baseline:            observations[0],
-			Candidate:           observations[i],
-		})
+		d := compare(records[0], records[i])
 		s.Verdict, s.Reason = d.Verdict, d.Reason
 	}
 }

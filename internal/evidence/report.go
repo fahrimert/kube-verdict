@@ -27,7 +27,14 @@ var (
 	digest = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 )
 
+// Feedback records instructions sent, independently of the observed outcome.
+type Feedback struct {
+	Trigger   string `json:"trigger,omitempty"`
+	Revisions int    `json:"revisions"`
+}
+
 type Report struct {
+	Feedback   *Feedback        `json:"feedback,omitempty"`
 	RunID      string           `json:"run_id"` // Also the name of the local Kind cluster.
 	Started    time.Time        `json:"started_at"`
 	Finished   time.Time        `json:"finished_at"`
@@ -127,6 +134,13 @@ func (r Report) markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# KubeVerdict · local Kind run `%s`\n\n", r.RunID)
 	fmt.Fprintf(&b, "%s to %s · Cleanup **%s**\n\n", r.Started.Format(time.RFC3339Nano), r.Finished.Format(time.RFC3339Nano), r.Cleanup)
+	if f := r.Feedback; f != nil {
+		fmt.Fprintf(&b, "Local feedback · %d of 1 revision requested", f.Revisions)
+		if f.Trigger != "" {
+			fmt.Fprintf(&b, " · Trigger `%s`", f.Trigger)
+		}
+		b.WriteString("\n\n")
+	}
 	if r.Failure != "" {
 		fmt.Fprintf(&b, "**Run error** — %s\n\n", r.Failure)
 	}

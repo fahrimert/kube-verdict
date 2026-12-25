@@ -129,6 +129,30 @@ Generation alone makes no runtime decision. `make test-e2e` compares the
 checked-in manifests with generated candidates in separate Kind clusters.
 The operator and `make validate` still use the checked-in demo files.
 
+## Try a single local revision
+
+With the [demo prerequisites](#run-the-operator-demo) and images available,
+run `make test-feedback`. This terminal experiment uses a local rule and
+requires no AI provider or credentials.
+
+1. The runner generates A from the [first suggestion](deploy/proposals/candidate-a.json).
+   It checks the baseline and A in one disposable Kind cluster.
+2. A must pass the filesystem policy and exit with code 1 while trying to
+   write to a read-only `/tmp`. The runner also checks the baseline's health,
+   Pod identities, manifest digests, runtime image and HTTP observations.
+3. Only the category `READ_ONLY_TMP` reaches the [revision rule](internal/proposal/revise.go).
+   It requests a writable `/tmp` and keeps the root filesystem read-only.
+   The runner closes the reply channel after this one suggestion.
+4. KubeVerdict generates B from the baseline, checks the allowed changes
+   and Kyverno policy again, and starts a fresh Pod for B. The runtime
+   checks determine the outcome. There is no third attempt.
+
+If A passes, fails for a different reason or lacks reliable evidence, the
+runner skips B. The demo test requires A `FAIL`, B `PASS` and verified
+cleanup. Look for `feedback.trigger` and `feedback.revisions` in the
+[JSON evidence](#read-the-evidence). The revision count measures suggestions
+sent. A sent suggestion alone cannot earn a passing verdict.
+
 ## How a request runs
 
 ```text

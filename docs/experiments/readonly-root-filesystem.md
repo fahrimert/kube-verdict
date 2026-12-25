@@ -48,6 +48,7 @@ measurements yield `INCONCLUSIVE`.
 |---|---|
 | `make validate` | Both candidates received a conclusive decision. A rejected candidate can produce `FAIL` in a successful run. |
 | `make test-patches` | The live run also reproduced the documented decisions, A = `FAIL` and B = `PASS`. |
+| `make test-feedback` | A triggered one local revision. B passed the repeated policy and runtime checks, and cleanup was verified. |
 | `make test-e2e` | The checked-in and generated candidates produced matching evidence, the unhealthy baseline and two disallowed changes were caught, and all five sandboxes were removed. |
 
 Use `make test-verdict` to exercise only the decision rules offline.
@@ -62,6 +63,23 @@ HTTP timeout. The runner requests cancellation after ten minutes and allows
 time for cleanup. The terminal shows the experiment steps and decisions.
 The temporary kubeconfig, Pod snapshots, startup logs and image archive are
 removed during teardown.
+
+## How the local revision works
+
+The [feedback experiment](../../README.md#try-a-single-local-revision)
+checks the baseline and generated A together before deploying either one.
+It keeps the same cluster, network policy and baseline for both attempts.
+The runner uses the ordinary evidence checks on the first two observations
+to decide whether to request a revision. Only a confirmed read-only `/tmp`
+failure qualifies. The local rule sees a fixed category. It receives no
+logs, Pod details, credentials or free-form report text.
+
+After A is removed, the sandbox can read one suggestion on a dedicated
+pipe. The generator enforces its two-field input format. The sandbox
+compares B with the original baseline and A, checks B with Kyverno, and
+verifies the new Pod and HTTP responses. Failure to receive a suggestion
+never falls back to the checked-in B. Missing cleanup evidence invalidates
+the final comparison even if a revision was sent.
 
 ## Check security settings without a cluster
 

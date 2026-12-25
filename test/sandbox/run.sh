@@ -5,6 +5,10 @@ mode=${1:-}
 if [[ $mode == patches ]]; then
     # Reserve the original stdout for JSON observations. Keep logs separate.
     exec 3>&1 1>&2
+    if [[ ${3:-} == feedback ]]; then
+        # Reserve the runner's single reply for the revision step.
+        exec 4<&0 </dev/null
+    fi
     name=${2:-}
     [[ $name =~ ^kv-[0-9a-f]{12}$ ]] || exit 1
 else
@@ -180,5 +184,5 @@ if [[ $mode == patches ]]; then
     # Keep the verified namespace and default-deny policy, but remove its probe.
     k -n "$ns" delete pod probe --grace-period=3 --wait --timeout=45s
     source test/sandbox/patches.sh
-    compare_patches
+    compare_patches "${3:-fixed}"
 fi

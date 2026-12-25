@@ -39,11 +39,15 @@ then checks the allowed manifest changes and runs the local Kyverno CLI on
 each Deployment input before submitting it. Make installs the pinned CLI
 on the first runner build. The runner prints verdicts after teardown.
 Use `make test-patches` to also assert the documented outcomes.
+Use `make test-feedback` for the [local revision experiment](../../README.md#try-a-single-local-revision).
+It generates A at startup and can generate B once, after the runner
+verifies A's failure. The sandbox waits up to 15 seconds for the reply
+after removing A. It never reads the checked-in B in this mode.
 Use `make test-e2e` to compare the checked-in and locally generated
 candidates in separate clusters. Three more runs cover an intentionally
 unhealthy baseline, a disallowed mount and a change to the group ID in
 all three manifests.
-All three commands save the local
+The patch experiments save the local
 results under `reports/<run-id>/`. See
 [Read the evidence](../../docs/experiments/readonly-root-filesystem.md#read-the-evidence)
 for the cleanup status and how to inspect incomplete runs.

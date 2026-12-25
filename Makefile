@@ -30,7 +30,7 @@ CONTROLLER_GEN := .tools/bin/controller-gen
 DEMO_IMAGE := kube-verdict-demo:local
 
 .PHONY: help tools prerequisites install-tools verify-tools versions doctor run test test-verdict image test-image test-sandbox test-patches validate runner controller test-e2e test-handoff generate verify-api test-api
-.PHONY: kyverno-cli finding test-kyverno propose test-proposals
+.PHONY: kyverno-cli finding test-kyverno propose test-proposals test-feedback
 
 help:
 	@printf '%s\n' \
@@ -51,6 +51,7 @@ help:
 	  'make test-sandbox  Verify isolation in a disposable local Kind cluster' \
 	  'make validate      Evaluate live demo patches in a disposable Kind cluster' \
 	  'make test-patches  Check that the demo reproduces A=FAIL and B=PASS' \
+	  'make test-feedback  Test one evidence-driven revision in a disposable Kind cluster' \
 	  'make test-e2e      Compare fixed and generated patches, then check three failure cases' \
 	  'make generate      Regenerate the ValidationRun CRD and Go deep copies' \
 	  'make verify-api    Check generated files without modifying them' \
@@ -125,8 +126,14 @@ runner: verify-tools kyverno-cli
 validate test-patches: runner
 	@.tools/bin/runner $(if $(filter test-patches,$@),-expect-demo)
 
-test-e2e: runner
+.PHONY: proposal-cli
+proposal-cli: verify-tools
 	$(GO) build -o .tools/bin/propose ./cmd/propose
+
+test-feedback: runner proposal-cli
+	.tools/bin/runner -feedback -expect-demo
+
+test-e2e: runner proposal-cli
 	bash test/e2e/run.sh
 
 controller: verify-tools

@@ -27,7 +27,7 @@ func TestWorkerTimeoutPreservesReport(t *testing.T) {
 	if err := os.WriteFile("test/sandbox/run.sh", []byte("exec sleep 20\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	report, err := experiment(t.Context(), "kv-111111111111", 50*time.Millisecond, false, io.Discard)
+	report, err := experiment(t.Context(), "kv-111111111111", 50*time.Millisecond, options{}, io.Discard)
 	if err == nil || report.Failure == "" || report.Cleanup != evidence.Unverified ||
 		report.Scenarios[2].Verdict != "INCONCLUSIVE" || !strings.Contains(report.Checks, "50ms for the runner") {
 		t.Fatalf("unexpected timeout result: %+v, %v", report, err)

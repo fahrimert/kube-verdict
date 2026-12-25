@@ -23,11 +23,15 @@ def demo_pod($scenario):
 
 # Check every other field by comparing each candidate to the trusted base
 # after removing only the settings already checked by demo_pod.
-def allowed_manifests:
-    .[0] as $base | .[1] as $a | .[2] as $b |
-    (length == 3) and
+def allowed_initial:
+    .[0] as $base | .[1] as $a |
+    (length == 2) and
     ($base.spec.template.spec | demo_pod("baseline")) and
     ($a.spec.template.spec | demo_pod("candidate-a")) and
+    ($a == ($base | .spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem = true));
+
+def allowed_manifests:
+    .[1] as $a | .[2] as $b |
+    (length == 3) and (.[0:2] | allowed_initial) and
     ($b.spec.template.spec | demo_pod("candidate-b")) and
-    ($a == ($base | .spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem = true)) and
     ($a == ($b | del(.spec.template.spec.volumes, .spec.template.spec.containers[0].volumeMounts)));

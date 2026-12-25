@@ -173,7 +173,7 @@ func (w worker) execute(ctx context.Context, run *api.ValidationRun, id string, 
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := experiment(ctx, id, timeout, false, os.Stderr)
+		_, err := experiment(ctx, id, timeout, options{}, os.Stderr)
 		done <- err
 	}()
 	ticker := time.NewTicker(time.Second)
