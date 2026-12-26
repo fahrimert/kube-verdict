@@ -260,3 +260,18 @@ func TestReplayRequiresKyvernoEvidence(t *testing.T) {
 		t.Fatalf("replayed decisions without policy evidence: %+v, %v", replay, err)
 	}
 }
+
+func TestRejectSingleAttemptReceipt(t *testing.T) {
+	t.Chdir(t.TempDir())
+	status, err := Once(uid, func(id string) error {
+		r := evidence.New(id, time.Now())
+		r.Cleanup = evidence.Verified
+		r.SingleAttempt = true
+		r.Scenarios = r.Scenarios[:2]
+		_, err := r.Save()
+		return err
+	})
+	if err == nil || status.Phase != Inconclusive || status.CleanupVerified {
+		t.Fatal("worker accepted a standalone single-attempt receipt")
+	}
+}

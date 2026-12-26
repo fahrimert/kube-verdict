@@ -144,12 +144,17 @@ func evaluateRun(report *evidence.Report, data []byte, sandboxErr error) {
 	stopped := report.Feedback != nil && report.Feedback.Revisions == 0 &&
 		errors.As(sandboxErr, &exit) && exit.ExitCode() == 43
 	count := len(records)
-	if stopped {
+	if stopped || report.SingleAttempt {
 		count = 2
 	}
 	err := readObservations(data, records[:count])
-	for i, name := range scenarios {
-		report.Scenarios[i] = records[i].scenario(name)
+	size := len(scenarios)
+	if report.SingleAttempt {
+		size = 2
+	}
+	report.Scenarios = make([]evidence.Scenario, size)
+	for i := range report.Scenarios {
+		report.Scenarios[i] = records[i].scenario(scenarios[i])
 	}
 	switch {
 	case !cleaned:
@@ -175,7 +180,7 @@ func evaluateRun(report *evidence.Report, data []byte, sandboxErr error) {
 	case sandboxErr != nil:
 		report.Failure = "The sandbox did not complete successfully."
 	}
-	for i := 1; i < len(records); i++ {
+	for i := 1; i < len(report.Scenarios); i++ {
 		s := &report.Scenarios[i]
 		if report.Failure != "" {
 			s.Verdict, s.Reason = validation.Inconclusive, report.Failure

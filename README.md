@@ -176,6 +176,27 @@ A retains its observed `FAIL`. B is skipped and marked `INCONCLUSIVE`.
 The runner stores no rejected response text. The test succeeds only when
 the expected stop and cleanup are confirmed.
 
+### Compare one attempt with one revision
+
+Run `make test-comparison` with the same local images. The runner creates
+two disposable Kind clusters in sequence. Both start with the same
+baseline and generate A from the same suggestion.
+
+| Run | What happens after A fails on read-only `/tmp` | Observed result |
+|---|---|---|
+| Single attempt | Stop and clean up. B is never generated. | A `FAIL` |
+| Local feedback | Allow one revision and test B with writable `/tmp`. | A `FAIL` → B `PASS` |
+
+Open `reports/comparison-<first-run-id>/report.md` for links to both
+reports. The adjacent `comparison.json` records the shared digests, run
+IDs, patch counts and verdicts. The baseline does not count as an attempt.
+The runner requires matching initial measurements and verified cleanup
+before publishing the pair. A measured failure of B stays in the comparison
+and makes the command fail.
+
+These [observations](docs/experiments/readonly-root-filesystem.md#paired-runs-on-2026-12-26)
+cover one demo and a local rule. The operator still uses the fixed patches.
+
 ## How a request runs
 
 ```text

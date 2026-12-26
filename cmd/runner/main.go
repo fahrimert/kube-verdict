@@ -20,11 +20,13 @@ import (
 )
 
 type options struct {
+	single     bool
 	expectDemo bool
 	revise     revisionRule
 }
 
 func main() {
+	paired := flag.Bool("compare-feedback", false, "compare one attempt with one allowed revision in separate Kind clusters")
 	feedback := flag.Bool("feedback", false, "generate one local revision only for a verified read-only /tmp failure")
 	worker := flag.Bool("worker", false, "process accepted ValidationRuns from a verified local control plane")
 	controlName := flag.String("control-name", "", "verified local Kind control cluster")
@@ -40,10 +42,15 @@ func main() {
 	var err error
 	switch {
 	case flag.NArg() != 0 || (requested && *worker) ||
+		(*paired && (*feedback || *expectDemo || requested || *worker)) ||
 		((*feedback || *expectDemo) && (requested || *worker)) ||
 		(!*worker && (*controlName != "" || *namespaceUID != "")):
 		flag.Usage()
 		os.Exit(2)
+	case *paired:
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		err = compareFeedback(ctx, os.Stdout)
 	case *worker:
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -92,7 +99,11 @@ func experiment(parent context.Context, id string, timeout time.Duration, opts o
 	cmd.Stderr = os.Stderr
 	var data []byte
 	var sandboxErr error
-	if opts.revise != nil {
+	if opts.single {
+		report.SingleAttempt = true
+		cmd.Args = append(cmd.Args, "single")
+		data, sandboxErr = cmd.Output()
+	} else if opts.revise != nil {
 		report.Feedback = &evidence.Feedback{}
 		data, sandboxErr = runFeedback(cmd, report.Feedback, opts.revise)
 	} else {
@@ -115,10 +126,12 @@ func experiment(parent context.Context, id string, timeout time.Duration, opts o
 	for _, r := range results {
 		fmt.Fprintf(out, "%s: %s — %s\n", r.Name, r.Verdict, r.Reason)
 	}
-	if results[0].Verdict == validation.Inconclusive || results[1].Verdict == validation.Inconclusive {
-		return report, fmt.Errorf("incomplete comparison")
+	for _, r := range results {
+		if r.Verdict == validation.Inconclusive {
+			return report, fmt.Errorf("incomplete comparison")
+		}
 	}
-	if opts.expectDemo && (results[0].Verdict != validation.Fail || results[1].Verdict != validation.Pass) {
+	if opts.expectDemo && (len(results) != 2 || results[0].Verdict != validation.Fail || results[1].Verdict != validation.Pass) {
 		return report, fmt.Errorf("unexpected demo outcomes")
 	}
 	return report, nil

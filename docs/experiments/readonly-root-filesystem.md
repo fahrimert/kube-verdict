@@ -81,6 +81,29 @@ verifies the new Pod and HTTP responses. Failure to receive a suggestion
 never falls back to the checked-in B. Missing cleanup evidence invalidates
 the final comparison even if a revision was sent.
 
+## Paired runs on 2026-12-26
+
+`make test-comparison` ran the two strategies in separate Kind clusters.
+The baseline was healthy in both. A passed Kyverno, then exited with code 1
+before serving HTTP because it could not create a file in `/tmp`.
+
+| Run ID | Strategy | Patch attempts | First verdict | Final verdict |
+|---|---|---|---|---|
+| `kv-099cd44e7c09` | Single attempt | 1 | FAIL | FAIL |
+| `kv-df5aefc50835` | Local feedback | 2 | FAIL | PASS |
+
+The single-attempt report contains just the baseline and A. Only the
+second run generated B. It kept the root read-only, mounted a writable
+`emptyDir` at `/tmp`, passed Kyverno and reached Ready. All three HTTP
+checks returned `200 ok`. Both clusters were removed.
+
+The [comparison](../../internal/evidence/comparison.go) requires matching
+baseline and A evidence, including manifest digests, runtime image, policy
+results and application observations. It rechecks the verdicts against
+the measurements. Missing evidence or unverified cleanup prevents a paired
+report. One pair cannot establish a success rate or predict how an AI
+provider would behave.
+
 ## Check security settings without a cluster
 
 Run `make test-kyverno` with jq installed. The [12 cases](../../cmd/finding/security_integration_test.go)

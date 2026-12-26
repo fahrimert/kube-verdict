@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 26 Aralık 2026 — M4.3 tamamlandı. [Düzeltme yanıtlarının kontrolü](README.md#check-rejected-revisions) eklendi. Yerel deneyde yalnızca salt okunur kökü koruyan ve yazılabilir `/tmp` ekleyen öneri uygulama testine geçebiliyor. Dış model kullanılmıyor.
+**Durum** 26 Aralık 2026 — M4 yerel demo kapsamında tamamlandı. [İki ayrı Kind deneyi](README.md#compare-one-attempt-with-one-revision) aynı ilk yamayla başladı. Tek deneme FAIL ile bitti. Bir düzeltmeye izin verilen deneyde yazılabilir `/tmp` eklenince uygulama çalıştı ve B PASS aldı. Dış model kullanılmıyor.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -410,7 +410,7 @@ Dokuz geçici Kind ortamının temizlendiği doğrulandı. `make test`, `make te
 - [x] Hedef ihlalin gerçekten giderildiğini, yeni yasaklı ayar gelmediğini doğrula.
 - [x] Tekrarlanabilir farklı güvenlik konfigürasyonu vakaları ekle.
 
-### M4 — AI geri bildirim döngüsü
+### M4 — Geri bildirim döngüsü (yerel kuralla tamamlandı)
 
 #### M4.1 — Yerel önerilerden sınırlı yama üretimi (tamamlandı)
 
@@ -451,12 +451,29 @@ Kural yalnızca `READ_ONLY_TMP` hatasına karşılık yazılabilir `/tmp` eklenm
 
 **Sınırlar** [Deney](cmd/runner/rejection_kind_test.go) gerçek Kind ortamında A'nın hatasını ölçüp yalnızca öneriyi yerel bir örnekle değiştiriyor. Üretim ortamı, başka iş yükleri ve gerçek bir modelin davranışı bu testin dışında.
 
+#### M4.4 — Tek deneme ile bir düzeltmeyi karşılaştırma (tamamlandı)
+
+`make test-comparison` [iki deney](cmd/runner/comparison.go) çalıştırdı. İlk ortam temizlendikten sonra ikinci ortam kuruldu. Başlangıç uygulaması iki ortamda da sağlıklıydı. A, Kyverno'dan geçti ama salt okunur `/tmp` nedeniyle HTTP sunucusunu açamadan 1 koduyla çıktı.
+
+| Kind ortamı | İzin verilen işlem | Ölçülen sonuç |
+|---|---|---|
+| `kv-099cd44e7c09` | Yalnızca A | A FAIL. B üretilmedi ve raporda yer almadı. |
+| `kv-df5aefc50835` | A ve doğrulanmış hataya bir düzeltme | A FAIL. B salt okunur kökü korudu, yazılabilir `/tmp` ekledi ve üç HTTP kontrolünü de geçerek PASS aldı. |
+
+[Karşılaştırma raporu](internal/evidence/comparison.go) iki deneyin başlangıç ve A kayıtlarını, imajlarını ve ölçüm koşullarını eşleştiriyor. Kararları ölçümlerden yeniden denetliyor. Eksik kanıt veya doğrulanmamış temizlik halinde ortak rapor yayımlanmıyor. B gerçekten başarısız olursa sonuç rapora giriyor ve komut hata veriyor. Başlangıç uygulaması yama sayısına dahil edilmiyor.
+
+**Kontroller** İki deneyin temizliği Docker üzerinden doğrulandı. `reports/comparison-kv-099cd44e7c09/comparison.json` içindeki kimlikler, özetler ve kararlar iki ayrı kanıt dosyasıyla eşleşti. `make test`, `make test-proposals`, `make test-kyverno`, entegrasyon testleriyle yarış denetimi, `go vet`, derleme, modül ve biçim kontrolleri ile `make verify-api` geçti. Birim testleri eşleşmeyen raporları, ikinci yamanın da başarısız olmasını ve ilk ortamın temizliğinin doğrulanamamasını kapsıyor.
+
+`make test-handoff` geçti. Kontrolcü yeniden başlatıldığında aynı deney A FAIL ve B PASS ile tamamlandı. Çalıştırıcının durdurulması ve isteğin iptali ayrı ayrı INCONCLUSIVE ile sonuçlandı. Dört geçici ortamın temizliği doğrulandı. `make test-e2e` ve `make test-feedback-guards` bu adımda yeniden çalıştırılmadı.
+
+**Sınırlar** Karşılaştırma yalnızca terminalde çalışıyor. Operatör sabit adayları kullanıyor. Tek uygulama ve bir çift deneyden genel başarı oranı, yapay zekâ performansı, dayanıklılık veya maliyet sonucu çıkarılmadı.
+
 **Kabul kontrolleri**
 
 - [x] Yerel önerilerden sınırlı, sağlayıcıdan bağımsız aday üretimi.
 - [x] Yerel kuralda yalnız doğrulanmış hata kategorisini kullan. Şemayı, izinli alanları, politikayı ve tek düzeltme sınırını denetle.
 - [x] Güvenlik ayarını gevşeten, ek yetki veya kendi kararını içeren önerileri geri bildirim akışında reddet.
-- [ ] Tek turlu ve geri bildirimli yaklaşımları aynı koşullarda karşılaştır; gerçekleşmeyen ölçümü yazma.
+- [x] Tek turlu ve geri bildirimli yaklaşımları aynı koşullarda karşılaştır. Yalnızca gerçekleşen ölçümleri raporla.
 
 ### M5 — Dayanıklılık ve kaynak etkisi
 
@@ -504,5 +521,6 @@ Kural yalnızca `READ_ONLY_TMP` hatasına karşılık yazılabilir `/tmp` eklenm
 | 2026-12-25 | M4.1 tamamlandı | İki alanlı yerel önerilerden A ve B üretildi. Ayrı Kind ortamlarında sabit ve üretilen yamaların kanıtları eşleşti. |
 | 2026-12-25 | M4.2 tamamlandı | A'nın doğrulanmış hatası tek düzeltme tetikledi. B yeniden test edildi. Belirsiz hata ve deneme sınırı yerel testlerde doğrulandı. |
 | 2026-12-26 | M4.3 tamamlandı | Üç geçersiz düzeltme kurulum öncesi engellendi. Geçerli düzeltme yeniden test edilip PASS aldı. |
+| 2026-12-26 | M4.4 tamamlandı | İki ortamda aynı ilk yama FAIL aldı. Sadece ikinci ortamda denenen düzeltme PASS aldı. Ortak rapor iki deneyin kanıtlarına bağlandı. |
 
-**Sıradaki adım** M4.4 kapsamında tek denemeli ve hata üzerine bir düzeltme yapabilen yerel akışları aynı koşullarda karşılaştır. Yalnızca ölçülen sonuçları raporla.
+**Sıradaki adım** M5.1 için başlangıç uygulamasıyla çalışan B yamasına aynı yükü nasıl vereceğimizi, tekrar sayısını ve ölçüm eşiklerini planla.

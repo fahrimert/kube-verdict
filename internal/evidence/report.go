@@ -16,10 +16,11 @@ import (
 )
 
 const (
-	RunTimeout = 10 * time.Minute
-	Verified   = "VERIFIED"
-	Unverified = "UNVERIFIED"
-	Unknown    = "UNKNOWN"
+	readOnlyTemp = "Read-only filesystem while creating a file in /tmp"
+	RunTimeout   = 10 * time.Minute
+	Verified     = "VERIFIED"
+	Unverified   = "UNVERIFIED"
+	Unknown      = "UNKNOWN"
 )
 
 var (
@@ -35,16 +36,17 @@ type Feedback struct {
 }
 
 type Report struct {
-	Feedback   *Feedback        `json:"feedback,omitempty"`
-	RunID      string           `json:"run_id"` // Also the name of the local Kind cluster.
-	Started    time.Time        `json:"started_at"`
-	Finished   time.Time        `json:"finished_at"`
-	Cleanup    string           `json:"cleanup"`
-	Failure    string           `json:"run_error,omitempty"`
-	Scenarios  [3]Scenario      `json:"scenarios"`
-	Checks     string           `json:"criteria"`
-	Resilience validation.Check `json:"resilience"`
-	Cost       validation.Check `json:"cost"`
+	SingleAttempt bool             `json:"single_attempt,omitempty"`
+	Feedback      *Feedback        `json:"feedback,omitempty"`
+	RunID         string           `json:"run_id"` // Also the name of the local Kind cluster.
+	Started       time.Time        `json:"started_at"`
+	Finished      time.Time        `json:"finished_at"`
+	Cleanup       string           `json:"cleanup"`
+	Failure       string           `json:"run_error,omitempty"`
+	Scenarios     []Scenario       `json:"scenarios"`
+	Checks        string           `json:"criteria"`
+	Resilience    validation.Check `json:"resilience"`
+	Cost          validation.Check `json:"cost"`
 }
 
 type Scenario struct {
@@ -69,7 +71,8 @@ func New(id string, started time.Time) Report {
 
 func NewWithTimeout(id string, started time.Time, timeout time.Duration) Report {
 	return Report{
-		RunID: id, Started: started.UTC(), Cleanup: Unverified,
+		Scenarios: make([]Scenario, 3),
+		RunID:     id, Started: started.UTC(), Cleanup: Unverified,
 		Resilience: validation.NotRun, Cost: validation.NotRun,
 		Checks: fmt.Sprintf("Kyverno must fail the baseline and pass each candidate on the submitted JSON. Candidates must match the allowed changes, enforce readOnlyRootFilesystem on the live Pod, reach Pod Ready and return HTTP 200 with body 'ok' from /healthz, /readyz and /smoke. "+
 			"The Pod observation window is 60s. Timeouts are 5s per poll, 2s per HTTP request and %s for the runner.", timeout),
@@ -110,7 +113,7 @@ func Observed(name, manifest string, o validation.Observation) Scenario {
 		s.Configuration = "Read-only root filesystem with a writable 16 MiB memory-backed emptyDir at /tmp"
 	}
 	if o.ReadOnlyTempError {
-		s.StartupError = "Read-only filesystem while creating a file in /tmp"
+		s.StartupError = readOnlyTemp
 	} else if s.Exit != nil {
 		s.StartupError = Unknown
 	}
@@ -135,6 +138,9 @@ func (r Report) markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# KubeVerdict · local Kind run `%s`\n\n", r.RunID)
 	fmt.Fprintf(&b, "%s to %s · Cleanup **%s**\n\n", r.Started.Format(time.RFC3339Nano), r.Finished.Format(time.RFC3339Nano), r.Cleanup)
+	if r.SingleAttempt {
+		b.WriteString("Single attempt · No revision allowed\n\n")
+	}
 	if f := r.Feedback; f != nil {
 		fmt.Fprintf(&b, "Local feedback · %d of 1 revision requested", f.Revisions)
 		if f.Rejected {
@@ -187,6 +193,11 @@ func (r Report) Save() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return publish(r.RunID, "evidence.json", data, r.markdown())
+}
+
+// Callers validate the run ID before deriving a destination name.
+func publish(name, jsonName string, data []byte, markdown string) (string, error) {
 	const root = "reports"
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return "", err
@@ -196,13 +207,13 @@ func (r Report) Save() (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(dir)
-	if err := os.WriteFile(filepath.Join(dir, "evidence.json"), append(data, '\n'), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, jsonName), append(data, '\n'), 0600); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "report.md"), []byte(r.markdown()), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "report.md"), []byte(markdown), 0600); err != nil {
 		return "", err
 	}
-	dest := filepath.Join(root, r.RunID)
+	dest := filepath.Join(root, name)
 	if err := os.Rename(dir, dest); err != nil {
 		return "", err
 	}

@@ -19,7 +19,9 @@ compare_patches() {
     local -A inputs
     local assessment expected revision
     inputs[baseline]=$(k -n "$ns" create --dry-run=client -f deploy/demo/baseline.yaml -o json)
-    if [[ $1 == feedback ]]; then
+    local stages=(baseline candidate-a)
+    if [[ $1 != single ]]; then stages+=(candidate-b); fi
+    if [[ $1 == feedback || $1 == single ]]; then
         inputs[candidate-a]=$(.tools/bin/propose < deploy/proposals/candidate-a.json |
             k -n "$ns" create --dry-run=client -f - -o json) || return 41
         printf '%s\n' "${inputs[baseline]}" "${inputs[candidate-a]}" |
@@ -31,7 +33,7 @@ compare_patches() {
         check_candidates "${inputs[baseline]}" "${inputs[candidate-a]}" "${inputs[candidate-b]}" || return 41
         readonly -A inputs
     fi
-    for scenario in baseline candidate-a candidate-b; do
+    for scenario in "${stages[@]}"; do
         if [[ $1 == feedback && $scenario == candidate-b ]]; then
             # No second candidate exists until the runner verifies A's failure.
             IFS= read -r -t 15 -u 4 revision || return 43

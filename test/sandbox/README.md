@@ -43,6 +43,10 @@ Use `make test-feedback` for the [local revision experiment](../../README.md#try
 It generates A at startup and can generate B once, after the runner
 verifies A's failure. The sandbox waits up to 15 seconds for the reply
 after removing A. It never reads the checked-in B in this mode.
+Use `make test-comparison` to run a single attempt followed by the local
+revision experiment in a fresh cluster. The first sandbox stops after A.
+The [paired report](../../README.md#compare-one-attempt-with-one-revision)
+links to the two individual runs.
 Use `make test-e2e` to compare the checked-in and locally generated
 candidates in separate clusters. Three more runs cover an intentionally
 unhealthy baseline, a disallowed mount and a change to the group ID in
