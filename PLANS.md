@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 26 Aralık 2026 — M4 yerel demo kapsamında tamamlandı. [İki ayrı Kind deneyi](README.md#compare-one-attempt-with-one-revision) aynı ilk yamayla başladı. Tek deneme FAIL ile bitti. Bir düzeltmeye izin verilen deneyde yazılabilir `/tmp` eklenince uygulama çalıştı ve B PASS aldı. Dış model kullanılmıyor.
+**Durum** 26 Aralık 2026 — M5.1 kapsamında [yerel yük testi](README.md#compare-response-times-under-load) eklendi. Başlangıç uygulaması ve B yaması için yanıt doğruluğu ve gecikme ayrı bir yük sonucunda raporlanıyor. Operatörün sabit işlevsellik deneyi değişmedi.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -477,7 +477,33 @@ Kural yalnızca `READ_ONLY_TMP` hatasına karşılık yazılabilir `/tmp` eklenm
 
 ### M5 — Dayanıklılık ve kaynak etkisi
 
-- [ ] k6 veya eşdeğer kontrollü yük ile baseline/candidate kıyası.
+#### M5.1 — Web sunucusuna kontrollü yük (tamamlandı)
+
+İlk ölçümden önce belirlenen deney koşulları
+
+- Aynı geçici Kind ortamında, aynı imaj ve kaynak sınırlarıyla önce başlangıç uygulaması, ardından sabit A ve B. A açılmadığından yük almıyor. Başlangıç ve B'de normal sağlık kontrollerinden sonra tek istemci yalnızca kendi Pod'unda `127.0.0.1:8080/smoke` adresine sırayla istek gönderiyor. Ağ kuralları değişmiyor.
+- Sürüm başına 10 başarılı ısınma isteği ve 3 × 100 ölçüm. Her yanıt HTTP 200 ve tam olarak `ok\n` olmalı. İstek başına 2 saniye, sürüm başına 30 saniye sınırı var. Yönlendirme takip edilmiyor.
+- Her tam turda süreleri küçükten büyüğe sırala ve 95. süreyi al. Üç p95'in ortancasını karşılaştır. B için üst sınır `başlangıç + max(başlangıç × 0,25, 2 ms)`. Küçük sürelerdeki oynama için seçilen bu pay yalnızca demo varsayımı.
+- Eksik ölçüm, başarısız ısınma, sağlıksız başlangıç, bağlantı hatası, Pod değişimi veya doğrulanmamış temizlik sonucu belirsiz bırakır. Tam ölçümde B'nin tek bir hatalı yanıtı veya sınırı aşması yük kontrolünü başarısız yapar. İşlevsellik ve yük sonuçlarını ayrı göster.
+
+**Ön deneye göre yöntem değişikliği** Beklemeden gönderilen 300'er istekte iki denemenin başlangıç değerleri 1,340 ms ve 25,732 ms oldu. İstek sayısı eşit olsa bile gönderme hızı yanıtlara göre değişti. Sonraki ölçümlerde istek başlangıçları arasında en az 20 ms (en fazla 50 istek/s) olacak. Gecikmiş istekleri telafi etmek için toplu istek gönderilmeyecek. Tekrar sayısı ve karar eşiği aynı kalacak.
+
+**Ölçüm** `make image` ardından `make test-load` ile tekrarlanabilir. [İki ayrı Kind ortamındaki ölçümlerde](docs/experiments/readonly-root-filesystem.md#paced-runs-on-2026-12-26) ısınma hariç 1.200 yanıtın tamamı doğruydu. B bir deneyde daha hızlı, diğerinde daha yavaştı. İkisinde de belirlenen sınırın altında kaldı. En kısa istek aralığı 20,006 ms oldu.
+
+| Ortam | Başlangıç ortanca p95 | B ortanca p95 | B sınırı | Yük |
+|---|---|---|---|---|
+| `kv-b8b97b2efe0e` | 1,105 ms | 0,927 ms | 3,105 ms | PASS |
+| `kv-6fe90cdacdcb` | 0,989 ms | 1,035 ms | 2,989 ms | PASS |
+
+**Kontroller** `make test-image` üç Docker senaryosunu doğruladı. İki ön deneyi `make test-load` ile, hız sınırı eklenen iki deneyi aynı hedefin çağırdığı `.tools/bin/runner -test-load` ile çalıştırdık. JSON özetlerindeki ortanca değerler ve eşikler ayrıca hesaplanıp Markdown ile karşılaştırıldı. `make test-feedback` aynı yeni imajla A FAIL ve B PASS verdi (`kv-e8cac9438de5`). Beş geçici ortamın temizliği Docker üzerinden doğrulandı.
+
+`make test`, `make test-proposals`, `make test-kyverno`, entegrasyon testleriyle yarış denetimi, `go vet`, derleme, modül, biçim ve `make verify-api` kontrolleri geçti. Birim testleri süre sınırını, geçersiz yanıtı, eksik ölçümü, gecikme eşiğini ve temizlik hatasını kapsıyor. `make test-e2e`, `make test-handoff`, `make test-feedback-guards` ve `make test-comparison` bu adımda yeniden çalıştırılmadı.
+
+**Sınırlar** [İstemci](internal/load/load.go) ile sunucu aynı konteynerin CPU ve bellek sınırlarını paylaşıyor. Tek istemci kullanılıyor ve başlangıç uygulaması her zaman önce çalışıyor. Sonuçlar gerçek trafik kapasitesini göstermiyor. [Yük kararı](internal/evidence/load.go) terminal deneyine ait. Operatör bu raporu istek sonucu olarak kabul etmiyor. Dayanıklılık ve maliyet hâlâ `NOT_RUN`.
+
+**M5 kabul kontrolleri**
+
+- [x] Tek istemciyle kontrollü HTTP yükü altında başlangıç uygulamasıyla B'yi karşılaştır.
 - [ ] İlk chaos senaryosu: yalnız sandbox'a ait pod kaybı ve toparlanma süresi; node/ağ karmaşıklığı sonra.
 - [ ] CPU/RAM/istek başına kaynak tüketimi; tekrarlar ve eşikler önceden tanımlanır. OpenCost eklenirse maliyet tahmini ile gerçek faturayı ayır.
 - [ ] Güvenlik ve zorunlu üç doğrulama geçidi (işlevsellik, dayanıklılık, kaynak) birlikte geçerse tam-kapsam verdict üret.
@@ -491,7 +517,7 @@ Kural yalnızca `READ_ONLY_TMP` hatasına karşılık yazılabilir `/tmp` eklenm
 
 ## 5. Açık kararlar
 
-- AI sağlayıcısı ve performans eşikleri ilgili aşamada seçilecek. M4.2 yerel deneyinde ilk yamadan sonra en fazla bir düzeltme var.
+- AI sağlayıcısı, toparlanma süresi ve kaynak tüketimi eşikleri açık. M4.2 yerel deneyinde ilk yamadan sonra en fazla bir düzeltme var. M5.1 gecikme eşiği yalnızca yerel demoya ait.
 
 ## 6. İlerleme ve karar kaydı
 
@@ -522,5 +548,6 @@ Kural yalnızca `READ_ONLY_TMP` hatasına karşılık yazılabilir `/tmp` eklenm
 | 2026-12-25 | M4.2 tamamlandı | A'nın doğrulanmış hatası tek düzeltme tetikledi. B yeniden test edildi. Belirsiz hata ve deneme sınırı yerel testlerde doğrulandı. |
 | 2026-12-26 | M4.3 tamamlandı | Üç geçersiz düzeltme kurulum öncesi engellendi. Geçerli düzeltme yeniden test edilip PASS aldı. |
 | 2026-12-26 | M4.4 tamamlandı | İki ortamda aynı ilk yama FAIL aldı. Sadece ikinci ortamda denenen düzeltme PASS aldı. Ortak rapor iki deneyin kanıtlarına bağlandı. |
+| 2026-12-26 | M5.1 tamamlandı | İstek hızı sınırlandırıldı. İki geçici Kind ortamında başlangıç ve B için 1.200 doğru yanıt alındı. B iki yük kontrolünden de geçti. |
 
-**Sıradaki adım** M5.1 için başlangıç uygulamasıyla çalışan B yamasına aynı yükü nasıl vereceğimizi, tekrar sayısını ve ölçüm eşiklerini planla.
+**Sıradaki adım** M5.2 için yalnızca geçici Kind ortamındaki demo Pod'u kaybedildiğinde sunucunun yeniden ne kadar sürede doğru HTTP yanıtı verdiğini ölçmeyi planla. Denemeden önce sahiplik kontrollerini, zaman sınırını ve başarı ölçütünü belirle.

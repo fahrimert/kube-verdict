@@ -30,7 +30,7 @@ CONTROLLER_GEN := .tools/bin/controller-gen
 DEMO_IMAGE := kube-verdict-demo:local
 
 .PHONY: help tools prerequisites install-tools verify-tools versions doctor run test test-verdict image test-image test-sandbox test-patches validate runner controller test-e2e test-handoff generate verify-api test-api
-.PHONY: kyverno-cli finding test-kyverno propose test-proposals test-feedback test-feedback-guards test-comparison
+.PHONY: kyverno-cli finding test-kyverno propose test-proposals test-feedback test-feedback-guards test-comparison test-load
 
 help:
 	@printf '%s\n' \
@@ -54,6 +54,7 @@ help:
 	  'make test-feedback  Test one evidence-driven revision in a disposable Kind cluster' \
 	  'make test-feedback-guards  Reject three invalid revisions in fresh Kind clusters' \
 	  'make test-comparison  Compare one attempt and one permitted revision in fresh Kind clusters' \
+	  'make test-load     Compare baseline and B under a fixed local HTTP workload in Kind' \
 	  'make test-e2e      Compare fixed and generated patches, then check three failure cases' \
 	  'make generate      Regenerate the ValidationRun CRD and Go deep copies' \
 	  'make verify-api    Check generated files without modifying them' \
@@ -140,6 +141,9 @@ test-feedback-guards: runner proposal-cli
 
 test-comparison: runner proposal-cli
 	.tools/bin/runner -compare-feedback
+
+test-load: runner
+	.tools/bin/runner -test-load
 
 test-e2e: runner proposal-cli
 	bash test/e2e/run.sh

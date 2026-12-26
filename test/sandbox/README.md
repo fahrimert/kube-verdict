@@ -47,6 +47,12 @@ Use `make test-comparison` to run a single attempt followed by the local
 revision experiment in a fresh cluster. The first sandbox stops after A.
 The [paired report](../../README.md#compare-one-attempt-with-one-revision)
 links to the two individual runs.
+Use `make test-load` with an up-to-date demo image for the
+[fixed local HTTP workload](../../README.md#compare-response-times-under-load).
+It uses the existing deny policy. The client runs in the demo container,
+targets only loopback and does not follow redirects. The sandbox checks
+the 100m CPU and 64Mi memory limits before starting it and verifies Pod
+identity, image, restart count and readiness afterwards.
 Use `make test-e2e` to compare the checked-in and locally generated
 candidates in separate clusters. Three more runs cover an intentionally
 unhealthy baseline, a disallowed mount and a change to the group ID in

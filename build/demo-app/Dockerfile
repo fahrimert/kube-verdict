@@ -3,6 +3,7 @@ WORKDIR /src
 COPY go.mod ./
 COPY cmd/demo-app/ ./cmd/demo-app/
 COPY internal/demo/ ./internal/demo/
+COPY internal/load/ ./internal/load/
 RUN mkdir -p /out/tmp && chmod 1777 /out/tmp && \
     CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off go build -trimpath -ldflags="-s -w" -o /out/demo-app ./cmd/demo-app
 

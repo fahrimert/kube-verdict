@@ -18,6 +18,12 @@ import (
 const uid = "11111111-2222-3333-4444-555555555555"
 
 func saveDemo(id string) error {
+	r := demoReport(id)
+	_, err := r.Save()
+	return err
+}
+
+func demoReport(id string) evidence.Report {
 	r := evidence.New(id, time.Now())
 	r.Finished = time.Now().UTC()
 	r.Cleanup = evidence.Verified
@@ -37,8 +43,7 @@ func saveDemo(id string) error {
 		a := kyverno.Expected(s.Manifest, result)
 		s.Kyverno = &a
 	}
-	_, err := r.Save()
-	return err
+	return r
 }
 
 func neverStart(t *testing.T) func(string) error {
@@ -273,5 +278,18 @@ func TestRejectSingleAttemptReceipt(t *testing.T) {
 	})
 	if err == nil || status.Phase != Inconclusive || status.CleanupVerified {
 		t.Fatal("worker accepted a standalone single-attempt receipt")
+	}
+}
+
+func TestRejectLoadReceipt(t *testing.T) {
+	t.Chdir(t.TempDir())
+	status, err := Once(uid, func(id string) error {
+		r := demoReport(id)
+		r.Load = &evidence.LoadComparison{Verdict: validation.Fail}
+		_, err := r.Save()
+		return err
+	})
+	if err == nil || status.Phase != Inconclusive || status.CleanupVerified {
+		t.Fatal("worker accepted a standalone load experiment")
 	}
 }

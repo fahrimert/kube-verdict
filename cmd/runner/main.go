@@ -20,12 +20,14 @@ import (
 )
 
 type options struct {
+	load       bool
 	single     bool
 	expectDemo bool
 	revise     revisionRule
 }
 
 func main() {
+	load := flag.Bool("test-load", false, "compare baseline and B under a fixed local HTTP workload")
 	paired := flag.Bool("compare-feedback", false, "compare one attempt with one allowed revision in separate Kind clusters")
 	feedback := flag.Bool("feedback", false, "generate one local revision only for a verified read-only /tmp failure")
 	worker := flag.Bool("worker", false, "process accepted ValidationRuns from a verified local control plane")
@@ -42,7 +44,8 @@ func main() {
 	var err error
 	switch {
 	case flag.NArg() != 0 || (requested && *worker) ||
-		(*paired && (*feedback || *expectDemo || requested || *worker)) ||
+		(*paired && *load) ||
+		((*paired || *load) && (*feedback || *expectDemo || requested || *worker)) ||
 		((*feedback || *expectDemo) && (requested || *worker)) ||
 		(!*worker && (*controlName != "" || *namespaceUID != "")):
 		flag.Usage()
@@ -67,7 +70,7 @@ func main() {
 			}
 		}
 	default:
-		opts := options{expectDemo: *expectDemo}
+		opts := options{expectDemo: *expectDemo, load: *load}
 		if *feedback {
 			opts.revise = proposal.Revise
 		}
@@ -107,6 +110,10 @@ func experiment(parent context.Context, id string, timeout time.Duration, opts o
 		report.Feedback = &evidence.Feedback{}
 		data, sandboxErr = runFeedback(cmd, report.Feedback, opts.revise)
 	} else {
+		if opts.load {
+			report.Load = &evidence.LoadComparison{}
+			cmd.Args = append(cmd.Args, "load")
+		}
 		data, sandboxErr = cmd.Output()
 	}
 	if ctx.Err() != nil {
@@ -125,6 +132,12 @@ func experiment(parent context.Context, id string, timeout time.Duration, opts o
 	results := report.Scenarios[1:]
 	for _, r := range results {
 		fmt.Fprintf(out, "%s: %s — %s\n", r.Name, r.Verdict, r.Reason)
+	}
+	if l := report.Load; l != nil {
+		fmt.Fprintf(out, "Load: %s — %s\n", l.Verdict, l.Reason)
+		if l.Verdict != validation.Pass {
+			return report, fmt.Errorf("load comparison: %s", l.Verdict)
+		}
 	}
 	for _, r := range results {
 		if r.Verdict == validation.Inconclusive {

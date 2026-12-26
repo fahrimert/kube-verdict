@@ -6,4 +6,6 @@
 !internal/
 !internal/demo/
 !internal/demo/*.go
+!internal/load/
+!internal/load/*.go
 **/*_test.go

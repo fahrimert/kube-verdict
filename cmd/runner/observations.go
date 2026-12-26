@@ -13,6 +13,7 @@ import (
 
 	"github.com/fahrimert/kube-verdict/internal/evidence"
 	"github.com/fahrimert/kube-verdict/internal/kyverno"
+	"github.com/fahrimert/kube-verdict/internal/load"
 	"github.com/fahrimert/kube-verdict/internal/validation"
 	kjson "sigs.k8s.io/json"
 )
@@ -20,6 +21,7 @@ import (
 // The sandbox emits one record after checking each live Pod against its
 // manifest. Pointers distinguish a missing measurement from false or zero.
 type record struct {
+	Load            *load.Samples      `json:"load,omitempty"`
 	Kyverno         kyverno.Assessment `json:"kyverno"`
 	ManifestAllowed bool               `json:"manifestAllowed"`
 	Manifest        string             `json:"manifest"`
@@ -159,6 +161,8 @@ func evaluateRun(report *evidence.Report, data []byte, sandboxErr error) {
 	switch {
 	case !cleaned:
 		report.Failure = "Sandbox cleanup could not be verified."
+	case records[1].Load != nil || (report.Load == nil && (records[0].Load != nil || records[2].Load != nil)):
+		report.Failure = "Unexpected load measurements."
 	case errors.Is(sandboxErr, context.Canceled):
 		report.Failure = "Experiment cancelled before completion."
 	case errors.Is(sandboxErr, context.DeadlineExceeded):
@@ -167,6 +171,8 @@ func evaluateRun(report *evidence.Report, data []byte, sandboxErr error) {
 		report.Failure = "Deployment changes were outside the demo allowlist."
 	case errors.As(sandboxErr, &exit) && exit.ExitCode() == 42:
 		report.Failure = "Kyverno could not confirm the expected policy result for the Deployment."
+	case report.Load != nil && errors.As(sandboxErr, &exit) && exit.ExitCode() == 44:
+		report.Failure = "The local HTTP load probe did not complete successfully."
 	case sandboxErr != nil && records[0].Scenario == "":
 		report.Failure = "Sandbox failed before a baseline could be verified."
 	case sandboxErr != nil && records[1].Scenario == "" && (report.Scenarios[0].Readiness != validation.Passed || report.Scenarios[0].HTTP != validation.Passed):
@@ -195,5 +201,8 @@ func evaluateRun(report *evidence.Report, data []byte, sandboxErr error) {
 		}
 		d := compare(records[0], records[i])
 		s.Verdict, s.Reason = d.Verdict, d.Reason
+	}
+	if report.Load != nil {
+		report.CompareLoad(records[0].Load, records[2].Load)
 	}
 }

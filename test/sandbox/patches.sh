@@ -17,7 +17,7 @@ compare_patches() {
     local snapshot="$dir/pod.json"
     local check_ok=$'/healthz 200 ok\n/readyz 200 ok\n/smoke 200 ok'
     local -A inputs
-    local assessment expected revision
+    local assessment expected revision samples
     inputs[baseline]=$(k -n "$ns" create --dry-run=client -f deploy/demo/baseline.yaml -o json)
     local stages=(baseline candidate-a)
     if [[ $1 != single ]]; then stages+=(candidate-b); fi
@@ -84,6 +84,7 @@ compare_patches() {
         k -n "$ns" get events --field-selector "involvedObject.uid=$uid" -o custom-columns=TYPE:.type,REASON:.reason
         check_status=null
         checks=""
+        samples=null
         : > "$dir/startup.log"
         if [[ -n "$exit_code" ]]; then
             local terminated
@@ -98,22 +99,31 @@ compare_patches() {
             checks=$(k -n "$ns" exec "$pod" -c demo -- /demo-app -check 2>&1) || check_status=$?
             if [[ "$check_status" == 0 && "$checks" == "$check_ok" ]]; then
                 printf '%s\n' "$checks"
+                if [[ $1 == load && $scenario != candidate-a ]]; then
+                    jq -e '.spec.containers[0].resources.limits == {cpu:"100m",memory:"64Mi"}' "$snapshot" >/dev/null ||
+                        { echo "$scenario: unexpected load test limits" >&2; return 1; }
+                    echo "Measuring local /smoke requests for $scenario"
+                    samples=$(k -n "$ns" exec "$pod" -c demo -- /demo-app -load) ||
+                        { echo "$scenario: incomplete load probe" >&2; return 44; }
+                fi
             else
                 echo "HTTP check did not complete successfully (status $check_status)" >&2
             fi
-            # Reject a restart or replacement between readiness and the smoke check.
-            k -n "$ns" get pod "$pod" -o json | jq -e --arg uid "$uid" '
+            # Reject a restart or replacement during the smoke and load checks.
+            k -n "$ns" get pod "$pod" -o json | jq -e --arg uid "$uid" --arg image "$image_id" '
                 .metadata.uid == $uid and .status.containerStatuses[0].restartCount == 0
+                and .status.containerStatuses[0].imageID == $image
                 and any(.status.conditions[]?; .type == "Ready" and .status == "True")
             ' >/dev/null || { echo "$scenario: unstable Pod" >&2; return 1; }
         fi
         jq -c --arg scenario "$scenario" --argjson ready "$ready" --arg manifest "$manifest" --argjson kyverno "$assessment" \
             --argjson exitCode "${exit_code:-null}" --rawfile logs "$dir/startup.log" \
-            --argjson checkStatus "$check_status" --arg checks "$checks" '
+            --argjson checkStatus "$check_status" --arg checks "$checks" --argjson samples "$samples" '
             {scenario: $scenario, manifest: $manifest, kyverno: $kyverno, manifestAllowed: true,
              uid: .metadata.uid, image: .status.containerStatuses[0].imageID,
              readOnly: .spec.containers[0].securityContext.readOnlyRootFilesystem,
              ready: $ready, exitCode: $exitCode, logs: $logs, checkStatus: $checkStatus, checks: $checks}
+             + (if $samples == null then {} else {load: $samples} end)
         ' "$snapshot" >&3
         if [[ "$scenario" == baseline && ( "$ready" != true || "$check_status" != 0 || "$checks" != "$check_ok" ) ]]; then
             echo "Baseline unhealthy, skipping candidates" >&2

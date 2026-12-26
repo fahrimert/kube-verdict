@@ -1,20 +1,38 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/fahrimert/kube-verdict/internal/demo"
+	"github.com/fahrimert/kube-verdict/internal/load"
 )
 
 func main() {
 	addr := flag.String("listen", "127.0.0.1:8080", "HTTP listen address")
 	check := flag.Bool("check", false, "check the local demo on port 8080 and exit")
+	measure := flag.Bool("load", false, "measure the local demo with a fixed /smoke workload and exit")
 	flag.Parse()
+	if *measure {
+		if *check || flag.NArg() != 0 {
+			log.Fatal("use -load on its own")
+		}
+		samples, err := load.Measure(context.Background(), &http.Transport{})
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(samples); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if *check {
 		if err := checkDemo(http.DefaultTransport); err != nil {
 			log.Fatal(err)

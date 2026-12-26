@@ -104,6 +104,47 @@ the measurements. Missing evidence or unverified cleanup prevents a paired
 report. One pair cannot establish a success rate or predict how an AI
 provider would behave.
 
+## Local HTTP load
+
+Follow [the load test instructions](../../README.md#compare-response-times-under-load)
+to repeat the experiment. The baseline and B use the same demo image in
+one disposable Kind cluster per run. The [client](../../internal/load/load.go)
+runs alongside the server inside the same container. They share a CPU
+limit of 100m and a memory limit of 64Mi. There is no external load
+generator or change to the namespace network policy.
+
+Two pilot runs on 2026-12-26 sent requests back to back. The baseline
+median p95 varied from 1,340 µs (`kv-55676762f5af`) to 25,732 µs
+(`kv-a55d2d352081`). In the first pilot, one B round reached 22,629 µs
+despite a median p95 of 1,578 µs. Equal request counts allowed different
+request rates. The current protocol spaces starts by at least 20 ms and
+never issues a burst to make up for delays. The acceptance rule stayed
+the same. Pilot and paced results are separate.
+
+The runner validates the warmup count, minimum gap and three complete
+rounds before computing any latency. Each successful HTTP measurement
+covers the request through reading the body. The wait between requests
+is excluded. With invalid responses, the report shows counts and omits
+latencies for that workload. A transport failure stops the probe.
+
+### Paced runs on 2026-12-26
+
+Each row covers 300 measured responses after warmup. All responses
+matched. All times in the table are in microseconds.
+
+| Kind run | Version | Round p95 values | Median p95 | B limit | Load result |
+|---|---|---|---|---|---|
+| `kv-b8b97b2efe0e` | Baseline | 1105, 1137, 1063 | 1105 | — | Reference |
+| `kv-b8b97b2efe0e` | B | 997, 844, 927 | 927 | 3105 | PASS |
+| `kv-6fe90cdacdcb` | Baseline | 1204, 929, 989 | 989 | — | Reference |
+| `kv-6fe90cdacdcb` | B | 1035, 865, 1059 | 1035 | 2989 | PASS |
+
+The smallest recorded gap was 20,006 µs. Both runs used runtime image
+`sha256:08eec6ce2227c91775e2098eecc24d2d0507144296be0e9758caa907abcf8865`.
+B was faster in one run and slower in the other. Both comparisons met
+the local threshold. The order was fixed and the client shared resources
+with the server, so these runs do not establish a general speed advantage.
+
 ## Check security settings without a cluster
 
 Run `make test-kyverno` with jq installed. The [12 cases](../../cmd/finding/security_integration_test.go)

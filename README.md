@@ -197,6 +197,41 @@ and makes the command fail.
 These [observations](docs/experiments/readonly-root-filesystem.md#paired-runs-on-2026-12-26)
 cover one demo and a local rule. The operator still uses the fixed patches.
 
+## Compare response times under load
+
+With the [local prerequisites](#run-the-operator-demo) installed, rebuild
+the demo image to include the load client, then run the standalone test.
+
+```sh
+make image
+make test-load
+```
+
+The runner tests the fixed deployments in one disposable Kind cluster.
+After the ordinary HTTP checks, a single client inside each healthy demo
+Pod sends requests to its own `/smoke` endpoint. Each request writes,
+reads and removes a temporary file. A exits at startup and gets no load.
+
+For the baseline and B, the client warms up with 10 successful requests,
+then measures three rounds of 100 sequential requests. It spaces request
+starts at least 20 ms apart, with at most one request in flight. Each
+response must be HTTP 200 with exactly `ok\n`. The client allows 2 seconds
+per request and 30 seconds for the entire workload in each Pod.
+
+Read the **Local HTTP load** section in `reports/<run-id>/report.md` or
+the `load` field in `evidence.json`. Each round's p95 is the 95th fastest
+response out of 100. We compare the middle of the three p95 values.
+B may exceed the baseline by up to 25% or 2 ms, whichever is larger.
+This tolerance is specific to the demo. Check individual rounds for spikes.
+
+An invalid measured response from B or excess latency fails the load check.
+Missing samples, an unhealthy baseline, failed warmup, transport errors or
+unverified cleanup make it inconclusive. In both cases the command exits
+with an error. The ordinary policy and smoke verdicts remain separate.
+The client shares the server's CPU and memory limits. The
+[local measurements](docs/experiments/readonly-root-filesystem.md#local-http-load)
+cover this single-client workload only. The operator does not run it.
+
 ## How a request runs
 
 ```text

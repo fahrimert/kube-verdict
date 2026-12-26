@@ -36,6 +36,7 @@ type Feedback struct {
 }
 
 type Report struct {
+	Load          *LoadComparison  `json:"load,omitempty"`
 	SingleAttempt bool             `json:"single_attempt,omitempty"`
 	Feedback      *Feedback        `json:"feedback,omitempty"`
 	RunID         string           `json:"run_id"` // Also the name of the local Kind cluster.
@@ -179,6 +180,9 @@ func (r Report) markdown() string {
 			fmt.Fprintf(&b, "- Startup exit %d — %s\n", *s.Exit, s.StartupError)
 		}
 		fmt.Fprintf(&b, "- Deployment JSON `%s`\n- Runtime image `%s`\n", s.Manifest, s.Image)
+	}
+	if r.Load != nil {
+		r.Load.writeMarkdown(&b)
 	}
 	fmt.Fprintf(&b, "\n## Scope\n\n%s\n\nResults apply only to this experiment. Resilience **%s** · Cost **%s**\n", r.Checks, r.Resilience, r.Cost)
 	return b.String()
