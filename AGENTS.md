@@ -10,7 +10,7 @@ Benimle nasıl çalışmalısın?
 - Her oturumun başında bu dosyayı ve PLANS.md dosyasını oku. Repo durumunu incele; uygulanmış kod ile planı ayır.
 - Küçük ve test edilebilir adımlarla ilerle. Hedefi kısaca belirt, rutin teknik kararları kendin ver, kodu yaz ve test et.
 - Plan modundayken uygulama kodu veya konfigürasyon yazma, bağımlılık indirme, cluster yaratma ya da değiştirme. Sadece mevcut durumu incele ve plan öner. Onay gelmeden implementasyona başlama.
-- Her adım sonunda neyin neden değiştiğini, nasıl çalıştığını, testlerin neyi gösterdiğini ve sınırları anlat. Birlikte inceleme için ilgili dosyaları ve kolayca tekrarlanabilir bir kontrolü paylaş.
+- Her adım sonunda önce iki kısa cümleyle farkı anlat. “Önce” bölümünde bir önceki adımda sistemin ne yaptığını, “Şimdi” bölümünde bu adımın ne eklediğini aynı örnek üzerinden göster. Test sonucunu ve sınırları kısaca belirt. İnceleme için ilgili dosyayı ve kolayca tekrarlanabilir bir kontrolü paylaş.
 - Araştırma gerektiğinde resmi dokümantasyona öncelik ver. Sürüm, API ve araç seçimini ancak doğruladıktan sonra kesinleştir; eksik bilgiyi varsayım olarak etiketle.
 - Onaylanmış kapsam içindeki teknik seçimleri Mert'e bırakma. Ürün hedefi, lisans, maliyet veya güvenlik sınırlarını etkileyen yeni kararlar için onay iste.
 - Mert her aşama için commit ve push izni verdi. Onaylanmış her aşama tamamlandığında ilgili kontrolleri yap, PLANS.md dosyasını güncelle, yalnızca o aşamanın dosyalarını İngilizce bir mesajla commit et ve GitHub'daki fahrimert/kube-verdict deposuna gönder. Uzak dalı doğrula ve commit bağlantısını paylaş.

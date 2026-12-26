@@ -13,24 +13,34 @@ import (
 
 const maxBytes = 1024
 
+type request struct {
+	ReadOnlyRootFilesystem *bool `json:"readOnlyRootFilesystem"`
+	WritableTmp            *bool `json:"writableTmp"`
+}
+
+func parse(suggestion io.Reader) (request, error) {
+	data, err := io.ReadAll(io.LimitReader(suggestion, maxBytes+1))
+	if err != nil || len(data) > maxBytes {
+		return request{}, errors.New("cannot read proposal within 1024 bytes")
+	}
+	var r request
+	// Keep errors independent of the input. Even field names are untrusted.
+	strict, err := kjson.UnmarshalStrict(data, &r)
+	if err != nil || len(strict) != 0 || r.ReadOnlyRootFilesystem == nil || r.WritableTmp == nil {
+		return request{}, errors.New("expected exactly two boolean fields, readOnlyRootFilesystem and writableTmp")
+	}
+	if !*r.ReadOnlyRootFilesystem {
+		return request{}, errors.New("readOnlyRootFilesystem must be true")
+	}
+	return r, nil
+}
+
 // Generate reads a fresh trusted baseline. The suggestion controls only
 // whether to add the fixed scratch volume. It cannot provide Kubernetes fields.
 func Generate(baseline, suggestion io.Reader) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(suggestion, maxBytes+1))
-	if err != nil || len(data) > maxBytes {
-		return nil, errors.New("cannot read proposal within 1024 bytes")
-	}
-	var request struct {
-		ReadOnlyRootFilesystem *bool `json:"readOnlyRootFilesystem"`
-		WritableTmp            *bool `json:"writableTmp"`
-	}
-	// Keep errors independent of the input. Even field names are untrusted.
-	strict, err := kjson.UnmarshalStrict(data, &request)
-	if err != nil || len(strict) != 0 || request.ReadOnlyRootFilesystem == nil || request.WritableTmp == nil {
-		return nil, errors.New("expected exactly two boolean fields, readOnlyRootFilesystem and writableTmp")
-	}
-	if !*request.ReadOnlyRootFilesystem {
-		return nil, errors.New("readOnlyRootFilesystem must be true")
+	r, err := parse(suggestion)
+	if err != nil {
+		return nil, err
 	}
 
 	// Keep the original object shape so that omitted fields stay omitted.
@@ -56,7 +66,7 @@ func Generate(baseline, suggestion io.Reader) ([]byte, error) {
 	}
 
 	sc["readOnlyRootFilesystem"] = true
-	if *request.WritableTmp {
+	if *r.WritableTmp {
 		c["volumeMounts"] = []any{map[string]any{"name": "tmp", "mountPath": "/tmp"}}
 		pod["volumes"] = []any{map[string]any{
 			"name": "tmp", "emptyDir": map[string]any{"medium": "Memory", "sizeLimit": "16Mi"},

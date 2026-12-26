@@ -15,12 +15,13 @@ import (
 
 	"github.com/fahrimert/kube-verdict/internal/dispatch"
 	"github.com/fahrimert/kube-verdict/internal/evidence"
+	"github.com/fahrimert/kube-verdict/internal/proposal"
 	"github.com/fahrimert/kube-verdict/internal/validation"
 )
 
 type options struct {
 	expectDemo bool
-	feedback   bool
+	revise     revisionRule
 }
 
 func main() {
@@ -59,7 +60,11 @@ func main() {
 			}
 		}
 	default:
-		err = runExperiment(dispatch.NewID(), options{expectDemo: *expectDemo, feedback: *feedback}, os.Stdout)
+		opts := options{expectDemo: *expectDemo}
+		if *feedback {
+			opts.revise = proposal.Revise
+		}
+		err = runExperiment(dispatch.NewID(), opts, os.Stdout)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -87,9 +92,9 @@ func experiment(parent context.Context, id string, timeout time.Duration, opts o
 	cmd.Stderr = os.Stderr
 	var data []byte
 	var sandboxErr error
-	if opts.feedback {
+	if opts.revise != nil {
 		report.Feedback = &evidence.Feedback{}
-		data, sandboxErr = runFeedback(cmd, report.Feedback)
+		data, sandboxErr = runFeedback(cmd, report.Feedback, opts.revise)
 	} else {
 		data, sandboxErr = cmd.Output()
 	}

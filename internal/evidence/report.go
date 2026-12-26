@@ -31,6 +31,7 @@ var (
 type Feedback struct {
 	Trigger   string `json:"trigger,omitempty"`
 	Revisions int    `json:"revisions"`
+	Rejected  bool   `json:"rejected,omitempty"`
 }
 
 type Report struct {
@@ -136,6 +137,9 @@ func (r Report) markdown() string {
 	fmt.Fprintf(&b, "%s to %s · Cleanup **%s**\n\n", r.Started.Format(time.RFC3339Nano), r.Finished.Format(time.RFC3339Nano), r.Cleanup)
 	if f := r.Feedback; f != nil {
 		fmt.Fprintf(&b, "Local feedback · %d of 1 revision requested", f.Revisions)
+		if f.Rejected {
+			b.WriteString(" · Revision rejected before submission")
+		}
 		if f.Trigger != "" {
 			fmt.Fprintf(&b, " · Trigger `%s`", f.Trigger)
 		}

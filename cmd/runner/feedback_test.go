@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/fahrimert/kube-verdict/internal/evidence"
+	"github.com/fahrimert/kube-verdict/internal/proposal"
 	"github.com/fahrimert/kube-verdict/internal/validation"
 )
 
@@ -28,7 +29,7 @@ func TestFeedbackOnce(t *testing.T) {
 	input := encode(t, observations())
 	for _, chunk := range []int{1, 53, bytes.IndexByte(input, '\n') + 1} {
 		reply := new(testReply)
-		s := feedbackStream{reply: reply, info: new(evidence.Feedback)}
+		s := feedbackStream{reply: reply, info: new(evidence.Feedback), revise: proposal.Revise}
 		pair := encode(t, observations()[:2])
 		for offset := 0; offset < len(pair); offset += chunk {
 			if reply.closed || reply.Len() != 0 {
@@ -72,7 +73,7 @@ func TestNoFeedbackWithoutVerifiedFailure(t *testing.T) {
 			r := observations()
 			change(r)
 			reply := new(testReply)
-			s := feedbackStream{reply: reply, info: new(evidence.Feedback)}
+			s := feedbackStream{reply: reply, info: new(evidence.Feedback), revise: proposal.Revise}
 			s.Write(encode(t, r[:2]))
 			if !reply.closed || reply.Len() != 0 || *s.info != (evidence.Feedback{}) {
 				t.Fatal("unexpected revision")
@@ -133,7 +134,7 @@ exit "$status"
 					t.Fatal(err)
 				}
 			}
-			got, err := experiment(t.Context(), "kv-abcdef012345", 5*time.Second, options{feedback: true}, io.Discard)
+			got, err := experiment(t.Context(), "kv-abcdef012345", 5*time.Second, options{revise: proposal.Revise}, io.Discard)
 			if (err != nil) != (tc.wantB == validation.Inconclusive) || got.Cleanup != evidence.Verified ||
 				got.Failure != "" || got.Feedback == nil || got.Feedback.Revisions != tc.revisions ||
 				got.Scenarios[1].Verdict != tc.wantA || got.Scenarios[2].Verdict != tc.wantB {
@@ -158,7 +159,7 @@ func TestAmbiguousFeedback(t *testing.T) {
 		encode(t, observations()),
 	} {
 		reply := new(testReply)
-		s := feedbackStream{reply: reply, info: new(evidence.Feedback)}
+		s := feedbackStream{reply: reply, info: new(evidence.Feedback), revise: proposal.Revise}
 		s.Write(input)
 		if !reply.closed || reply.Len() != 0 || s.info.Revisions != 0 {
 			t.Fatal("requested a revision from ambiguous observations")

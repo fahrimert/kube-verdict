@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 25 Aralık 2026 — M4.2 tamamlandı. [Yerel geri bildirim deneyi](README.md#try-a-single-local-revision) doğrulanmış bir `/tmp` hatası üzerine tek düzeltme üretiyor ve aynı Kind ortamında yeniden test ediyor. Henüz bir yapay zekâ sağlayıcısı kullanılmıyor.
+**Durum** 26 Aralık 2026 — M4.3 tamamlandı. [Düzeltme yanıtlarının kontrolü](README.md#check-rejected-revisions) eklendi. Yerel deneyde yalnızca salt okunur kökü koruyan ve yazılabilir `/tmp` ekleyen öneri uygulama testine geçebiliyor. Dış model kullanılmıyor.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -439,11 +439,23 @@ Dokuz geçici Kind ortamının temizlendiği doğrulandı. `make test`, `make te
 
 **Sınırlar** Bu özellik terminalde açıkça seçilen bir deney. Operatör ve `make validate` sabit dosyaları kullanıyor. Düzeltme yalnızca tanımlı hata kategorisine göre yerel bir kuralla seçiliyor. Başka bir hata için otomatik yama veya dış servis çağrısı yok.
 
+#### M4.3 — Uygun olmayan düzeltmeleri gönderimden önce reddetme (tamamlandı)
+
+M4.2'de deney betiği bir satır okuyup öneriyi manifest üretirken doğruluyordu. Artık [çalıştırıcı](cmd/runner/feedback.go) betiğe göndermeden önce yanıtın tamamını [aynı şemayla](internal/proposal/proposal.go) denetliyor. Geçerli bir ilk satırdan sonra ikinci bir belge veya serbest metin gelirse yanıtın tamamını reddediyor. Geçerli JSON birden fazla satıra yayılabilir. Çalıştırıcı doğrulanan iki alanı tek satır olarak yeniden kodluyor.
+
+Kural yalnızca `READ_ONLY_TMP` hatasına karşılık yazılabilir `/tmp` eklenmesini kabul ediyor. A'nın aynısını tekrar önermek de reddediliyor. Ret halinde kanal kapanıyor ve gönderilen düzeltme sayısı sıfır kalıyor. Raporda `feedback.rejected` doğru, A'nın kararı FAIL, kurulmamış B'nin kararı INCONCLUSIVE oluyor. Yanıt metni rapora girmiyor.
+
+**Kontroller** `make test-feedback-guards` üç ayrı Kind ortamında kökü yazılabilir yapan (`kv-980cd58271a8`), ek yetki isteyen (`kv-c9e2fff83ae1`) ve kendi sonucunu PASS ilan eden (`kv-397d456e0ff9`) önerileri engelledi. Üçünde de sadece başlangıç uygulaması ve A kuruldu. `make test-feedback` ile geçerli düzeltme (`kv-ba99a68fbd1f`) üç HTTP kontrolünü geçti. Dört ortamın temizliği doğrulandı.
+
+`make test`, `make test-proposals`, `make test-kyverno`, entegrasyon testleriyle yarış denetimi, `go vet`, derleme, modül, biçim ve `make verify-api` geçti. Yanıt doğrulaması 318.203 fuzz çalıştırmasında tek geçerli düzeltme dışında içerik iletmedi. Sabit aday ve operatör senaryoları için `make test-e2e` ve `make test-handoff` bu adımda yeniden çalıştırılmadı.
+
+**Sınırlar** [Deney](cmd/runner/rejection_kind_test.go) gerçek Kind ortamında A'nın hatasını ölçüp yalnızca öneriyi yerel bir örnekle değiştiriyor. Üretim ortamı, başka iş yükleri ve gerçek bir modelin davranışı bu testin dışında.
+
 **Kabul kontrolleri**
 
 - [x] Yerel önerilerden sınırlı, sağlayıcıdan bağımsız aday üretimi.
 - [x] Yerel kuralda yalnız doğrulanmış hata kategorisini kullan. Şemayı, izinli alanları, politikayı ve tek düzeltme sınırını denetle.
-- [ ] Başarısız yamanın güvenlik kontrolünü gevşeterek başarı hilesine dönmesini engelle; AI'nin karar vermemesini test et.
+- [x] Güvenlik ayarını gevşeten, ek yetki veya kendi kararını içeren önerileri geri bildirim akışında reddet.
 - [ ] Tek turlu ve geri bildirimli yaklaşımları aynı koşullarda karşılaştır; gerçekleşmeyen ölçümü yazma.
 
 ### M5 — Dayanıklılık ve kaynak etkisi
@@ -491,5 +503,6 @@ Dokuz geçici Kind ortamının temizlendiği doğrulandı. `make test`, `make te
 | 2026-12-25 | M3.3 ve M3 tamamlandı | 12 yerel güvenlik örneği ve beş uçtan uca deney geçti. Ortak ayar değişiklikleri kurulumdan önce yakalandı. Operatör sonuçları terminalle eşleşti. |
 | 2026-12-25 | M4.1 tamamlandı | İki alanlı yerel önerilerden A ve B üretildi. Ayrı Kind ortamlarında sabit ve üretilen yamaların kanıtları eşleşti. |
 | 2026-12-25 | M4.2 tamamlandı | A'nın doğrulanmış hatası tek düzeltme tetikledi. B yeniden test edildi. Belirsiz hata ve deneme sınırı yerel testlerde doğrulandı. |
+| 2026-12-26 | M4.3 tamamlandı | Üç geçersiz düzeltme kurulum öncesi engellendi. Geçerli düzeltme yeniden test edilip PASS aldı. |
 
-**Sıradaki adım** M4.3 kapsamında güvenlik kuralını gevşeten, yetki isteyen veya kendi kararını yazan önerilerin geri bildirim akışında kuruluma ulaşamadığını doğrula. Dış model bağlamadan yerel örneklerle başla.
+**Sıradaki adım** M4.4 kapsamında tek denemeli ve hata üzerine bir düzeltme yapabilen yerel akışları aynı koşullarda karşılaştır. Yalnızca ölçülen sonuçları raporla.

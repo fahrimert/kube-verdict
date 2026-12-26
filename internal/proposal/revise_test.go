@@ -21,3 +21,23 @@ func TestRevise(t *testing.T) {
 		t.Fatalf("revision must reproduce the approved demo change, error %v", err)
 	}
 }
+
+func TestRevisionRequiresRecognizedFailure(t *testing.T) {
+	if line, ok := ValidateRevision("UNKNOWN", valid); ok || line != "" {
+		t.Fatal("accepted a revision for an unknown failure")
+	}
+}
+
+// The reply channel accepts one canonical suggestion, irrespective of the
+// response's original ordering, whitespace or escaping.
+func FuzzRevisionLine(f *testing.F) {
+	f.Add(valid)
+	f.Add(valid + "\n" + valid)
+	f.Add(`{"readOnlyRootFilesystem":true,"writableTmp":false}`)
+	f.Fuzz(func(t *testing.T, response string) {
+		line, ok := ValidateRevision(ReadOnlyTmp, response)
+		if ok && line != valid || !ok && line != "" {
+			t.Fatal("unexpected content in revision channel")
+		}
+	})
+}

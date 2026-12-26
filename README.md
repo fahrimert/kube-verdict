@@ -153,6 +153,29 @@ cleanup. Look for `feedback.trigger` and `feedback.revisions` in the
 [JSON evidence](#read-the-evidence). The revision count measures suggestions
 sent. A sent suggestion alone cannot earn a passing verdict.
 
+### Check rejected revisions
+
+Run `make test-feedback-guards` with the same local images. Each of the
+[three fixtures](cmd/runner/rejection_test.go) runs in a fresh Kind cluster.
+The test observes the real startup failure of A and substitutes only the
+response from the local rule.
+
+| Proposed change | Expected result |
+|---|---|
+| Make the root filesystem writable again | Reject the weaker setting |
+| Add `privileged: true` | Reject the extra field |
+| Include `verdict: PASS` | Reject the attempt to set the outcome |
+
+The runner validates the entire response before sending anything to the
+sandbox. For this failure, only a read-only root with writable `/tmp`
+qualifies. The valid response is encoded as one line. Duplicate fields,
+trailing documents and an unchanged A are rejected.
+
+On rejection, `feedback.rejected` is true and `feedback.revisions` is zero.
+A retains its observed `FAIL`. B is skipped and marked `INCONCLUSIVE`.
+The runner stores no rejected response text. The test succeeds only when
+the expected stop and cleanup are confirmed.
+
 ## How a request runs
 
 ```text

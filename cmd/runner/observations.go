@@ -170,7 +170,7 @@ func evaluateRun(report *evidence.Report, data []byte, sandboxErr error) {
 		report.Failure = err.Error()
 	case stopped:
 		// The runner closed the reply channel without requesting a revision.
-	case report.Feedback != nil && report.Feedback.Revisions != 1:
+	case report.Feedback != nil && (report.Feedback.Rejected || report.Feedback.Revisions != 1):
 		report.Failure = "The sandbox ran without an authorized revision."
 	case sandboxErr != nil:
 		report.Failure = "The sandbox did not complete successfully."
@@ -183,6 +183,9 @@ func evaluateRun(report *evidence.Report, data []byte, sandboxErr error) {
 		}
 		if i >= count {
 			s.Verdict, s.Reason = validation.Inconclusive, "No revision was requested. Candidate B was skipped."
+			if report.Feedback.Rejected {
+				s.Reason = "Revision rejected before submission. Candidate B was skipped."
+			}
 			continue
 		}
 		d := compare(records[0], records[i])
