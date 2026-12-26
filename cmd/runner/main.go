@@ -20,6 +20,7 @@ import (
 )
 
 type options struct {
+	recovery   bool
 	load       bool
 	single     bool
 	expectDemo bool
@@ -27,6 +28,7 @@ type options struct {
 }
 
 func main() {
+	recovery := flag.Bool("test-recovery", false, "delete one verified demo Pod each for baseline and B and measure recovery")
 	load := flag.Bool("test-load", false, "compare baseline and B under a fixed local HTTP workload")
 	paired := flag.Bool("compare-feedback", false, "compare one attempt with one allowed revision in separate Kind clusters")
 	feedback := flag.Bool("feedback", false, "generate one local revision only for a verified read-only /tmp failure")
@@ -44,8 +46,8 @@ func main() {
 	var err error
 	switch {
 	case flag.NArg() != 0 || (requested && *worker) ||
-		(*paired && *load) ||
-		((*paired || *load) && (*feedback || *expectDemo || requested || *worker)) ||
+		(*paired && *load) || (*recovery && (*paired || *load)) ||
+		((*paired || *load || *recovery) && (*feedback || *expectDemo || requested || *worker)) ||
 		((*feedback || *expectDemo) && (requested || *worker)) ||
 		(!*worker && (*controlName != "" || *namespaceUID != "")):
 		flag.Usage()
@@ -70,7 +72,7 @@ func main() {
 			}
 		}
 	default:
-		opts := options{expectDemo: *expectDemo, load: *load}
+		opts := options{expectDemo: *expectDemo, load: *load, recovery: *recovery}
 		if *feedback {
 			opts.revise = proposal.Revise
 		}
@@ -113,6 +115,9 @@ func experiment(parent context.Context, id string, timeout time.Duration, opts o
 		if opts.load {
 			report.Load = &evidence.LoadComparison{}
 			cmd.Args = append(cmd.Args, "load")
+		} else if opts.recovery {
+			report.Recovery = &evidence.RecoveryComparison{}
+			cmd.Args = append(cmd.Args, "recovery")
 		}
 		data, sandboxErr = cmd.Output()
 	}
@@ -137,6 +142,12 @@ func experiment(parent context.Context, id string, timeout time.Duration, opts o
 		fmt.Fprintf(out, "Load: %s — %s\n", l.Verdict, l.Reason)
 		if l.Verdict != validation.Pass {
 			return report, fmt.Errorf("load comparison: %s", l.Verdict)
+		}
+	}
+	if r := report.Recovery; r != nil {
+		fmt.Fprintf(out, "Pod recovery: %s — %s\n", r.Verdict, r.Reason)
+		if r.Verdict != validation.Pass {
+			return report, fmt.Errorf("pod recovery: %s", r.Verdict)
 		}
 	}
 	for _, r := range results {

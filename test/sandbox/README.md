@@ -53,6 +53,13 @@ It uses the existing deny policy. The client runs in the demo container,
 targets only loopback and does not follow redirects. The sandbox checks
 the 100m CPU and 64Mi memory limits before starting it and verifies Pod
 identity, image, restart count and readiness afterwards.
+Use `make test-recovery` for the [Pod recovery check](../../README.md#measure-pod-recovery).
+It only targets the healthy baseline and B in `kube-verdict-test`. The
+[ownership checks](recovery.jq) require one Deployment, one ReplicaSet
+and one Pod before the deletion and after the replacement probe. Each
+controller reference must point to the expected owner by name and UID.
+The runner never retries a rejected deletion. A replacement that changes
+image, restarts or fails the probe cannot produce a successful measurement.
 Use `make test-e2e` to compare the checked-in and locally generated
 candidates in separate clusters. Three more runs cover an intentionally
 unhealthy baseline, a disallowed mount and a change to the group ID in

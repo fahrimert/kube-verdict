@@ -21,6 +21,7 @@ import (
 // The sandbox emits one record after checking each live Pod against its
 // manifest. Pointers distinguish a missing measurement from false or zero.
 type record struct {
+	Recovery        *recoveryRecord    `json:"recovery,omitempty"`
 	Load            *load.Samples      `json:"load,omitempty"`
 	Kyverno         kyverno.Assessment `json:"kyverno"`
 	ManifestAllowed bool               `json:"manifestAllowed"`
@@ -34,6 +35,30 @@ type record struct {
 	Logs            string             `json:"logs"`
 	CheckStatus     *int               `json:"checkStatus"`
 	Checks          string             `json:"checks"`
+}
+
+type recoveryRecord struct {
+	Original    string `json:"original"`
+	Replacement string `json:"replacement"`
+	Image       string `json:"image"`
+	Checks      string `json:"checks"`
+	ElapsedMS   int64  `json:"elapsedMS"`
+}
+
+// The sandbox verifies ownership and readiness before emitting the record.
+// Cross-check identity against every original Pod and the other replacement.
+func recoveryMS(records []record, i int) int64 {
+	r := records[i]
+	p := r.Recovery
+	if p == nil || p.Original != r.UID || p.Replacement == "" || p.Image != r.Image || p.Checks != checkOK {
+		return 0
+	}
+	for j, other := range records {
+		if other.UID == p.Replacement || (j != i && other.Recovery != nil && other.Recovery.Replacement == p.Replacement) {
+			return 0
+		}
+	}
+	return p.ElapsedMS
 }
 
 const (
@@ -163,6 +188,8 @@ func evaluateRun(report *evidence.Report, data []byte, sandboxErr error) {
 		report.Failure = "Sandbox cleanup could not be verified."
 	case records[1].Load != nil || (report.Load == nil && (records[0].Load != nil || records[2].Load != nil)):
 		report.Failure = "Unexpected load measurements."
+	case records[1].Recovery != nil || (report.Recovery == nil && (records[0].Recovery != nil || records[2].Recovery != nil)):
+		report.Failure = "Unexpected Pod recovery measurements."
 	case errors.Is(sandboxErr, context.Canceled):
 		report.Failure = "Experiment cancelled before completion."
 	case errors.Is(sandboxErr, context.DeadlineExceeded):
@@ -173,6 +200,8 @@ func evaluateRun(report *evidence.Report, data []byte, sandboxErr error) {
 		report.Failure = "Kyverno could not confirm the expected policy result for the Deployment."
 	case report.Load != nil && errors.As(sandboxErr, &exit) && exit.ExitCode() == 44:
 		report.Failure = "The local HTTP load probe did not complete successfully."
+	case report.Recovery != nil && errors.As(sandboxErr, &exit) && exit.ExitCode() == 45:
+		report.Failure = "Pod ownership or recovery could not be verified within the observation window."
 	case sandboxErr != nil && records[0].Scenario == "":
 		report.Failure = "Sandbox failed before a baseline could be verified."
 	case sandboxErr != nil && records[1].Scenario == "" && (report.Scenarios[0].Readiness != validation.Passed || report.Scenarios[0].HTTP != validation.Passed):
@@ -204,5 +233,8 @@ func evaluateRun(report *evidence.Report, data []byte, sandboxErr error) {
 	}
 	if report.Load != nil {
 		report.CompareLoad(records[0].Load, records[2].Load)
+	}
+	if report.Recovery != nil {
+		report.CompareRecovery(recoveryMS(records[:], 0), recoveryMS(records[:], 2))
 	}
 }

@@ -141,7 +141,7 @@ func result(uid, id, receipt string, newRun, failed bool) (Status, error) {
 	if err := json.Unmarshal(data, &report); err != nil || report.RunID != id || report.Cleanup != evidence.Verified {
 		return s, errors.New("incomplete or mismatched experiment evidence")
 	}
-	if report.SingleAttempt || report.Load != nil || len(report.Scenarios) != 3 {
+	if report.SingleAttempt || report.Load != nil || report.Recovery != nil || len(report.Scenarios) != 3 {
 		return s, errors.New("expected a complete two-candidate report")
 	}
 	a, b := report.Scenarios[1], report.Scenarios[2]

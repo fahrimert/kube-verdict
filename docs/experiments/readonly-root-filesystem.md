@@ -145,6 +145,37 @@ B was faster in one run and slower in the other. Both comparisons met
 the local threshold. The order was fixed and the client shared resources
 with the server, so these runs do not establish a general speed advantage.
 
+## Pod recovery
+
+Run [the recovery test](../../README.md#measure-pod-recovery) in a fresh
+local Kind cluster. It uses the fixed deployments. The runner captures the
+Deployment UID at creation and verifies the Pod → ReplicaSet → Deployment
+chain before deleting a single healthy Pod. A conflict on the Pod UID or
+resource version stops the experiment. The network policy stays in place.
+
+The host samples Linux uptime with 10 ms resolution immediately before
+the delete request. The sandbox polls for one Ready Pod with a different
+UID after the old Pod disappears. It verifies the same ReplicaSet, image,
+filesystem settings and zero restarts. It stops the clock after the local
+client confirms HTTP 200 and the expected body on all three endpoints.
+Ownership and readiness must still match afterwards. The replacement
+probe runs once. An incomplete probe yields an inconclusive comparison.
+
+### Observations on 2026-12-26
+
+| Kind run | Baseline | B | B limit | Recovery |
+|---|---|---|---|---|
+| `kv-bed127745148` | 2,820 ms | 2,850 ms | 7,820 ms | PASS |
+| `kv-b704dcff1477` | 2,720 ms | 2,160 ms | 7,720 ms | PASS |
+
+Both runs used the same runtime image. In each, A failed at startup
+before a recovery trial could apply. The JSON report records the times
+under `recovery` and the outcome of this specific check under `resilience`.
+The load test runs separately. Each pair used the baseline first and B
+second. The timings include API, polling and probe overhead. These two
+runs do not establish a speed advantage or predict service availability
+during a node failure.
+
 ## Check security settings without a cluster
 
 Run `make test-kyverno` with jq installed. The [12 cases](../../cmd/finding/security_integration_test.go)

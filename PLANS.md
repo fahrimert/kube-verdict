@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 26 Aralık 2026 — M5.1 kapsamında [yerel yük testi](README.md#compare-response-times-under-load) eklendi. Başlangıç uygulaması ve B yaması için yanıt doğruluğu ve gecikme ayrı bir yük sonucunda raporlanıyor. Operatörün sabit işlevsellik deneyi değişmedi.
+**Durum** 26 Aralık 2026 — M5.2 kapsamında [Pod kaybından sonra toparlanma testi](README.md#measure-pod-recovery) eklendi. B, iki ayrı Kind deneyinde de yeniden doğru HTTP yanıtı verdi ve yerel süre sınırının altında kaldı. Test terminalden çalışıyor.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -501,10 +501,34 @@ Kural yalnızca `READ_ONLY_TMP` hatasına karşılık yazılabilir `/tmp` eklenm
 
 **Sınırlar** [İstemci](internal/load/load.go) ile sunucu aynı konteynerin CPU ve bellek sınırlarını paylaşıyor. Tek istemci kullanılıyor ve başlangıç uygulaması her zaman önce çalışıyor. Sonuçlar gerçek trafik kapasitesini göstermiyor. [Yük kararı](internal/evidence/load.go) terminal deneyine ait. Operatör bu raporu istek sonucu olarak kabul etmiyor. Dayanıklılık ve maliyet hâlâ `NOT_RUN`.
 
+#### M5.2 — Pod kaybından sonra toparlanma (tamamlandı)
+
+Deney öncesi seçimler
+
+- Tek kullanımlık Kind ortamında yalnızca sağlıklı başlangıç uygulamasının ve B'nin birer Pod'unu normal silme isteğiyle kaldır. A açılmadığı için kapsam dışında. Her denemede tek silme isteği var.
+- Deneyin oluşturduğu Deployment UID'sini, ReplicaSet sahipliğini ve hedef Pod'u doğrula. Silme isteği aynı Pod UID'si ve kaynak sürümüyle sınırlı olsun. Sahiplik şüpheliyse dur.
+- Silme isteğinden başlayarak başka UID'li, aynı ReplicaSet ve imajla çalışan, hazır bir Pod'un üç HTTP kontrolünü tamamlamasına kadar geçen süreyi ölç. Gözlem penceresi 60 saniye. Bu ölçüm istemcinin yaşadığı kesinti süresini göstermez.
+- Başlangıç sürümü 30 saniyede dönemezse karşılaştırma belirsiz. B için sınır başlangıç süresi artı 5 saniye ve en fazla 30 saniye. Geç gelen doğrulanmış yanıt FAIL. Eksik ölçüm, kimlik değişikliği veya doğrulanmamış temizlik INCONCLUSIVE. Eşikler bu yerel demo için seçildi.
+
+**Ölçüm** `make test-recovery` komutu iki ayrı geçici Kind ortamında çalıştırıldı. [Deney betiği](test/sandbox/recovery.sh) eski Pod'un kaybolduğunu, başka UID'li Pod'un hazır olduğunu ve yeniden başlamadığını doğruladı. `/healthz`, `/readyz` ve `/smoke` kontrolleri doğru HTTP yanıtı verdi. [Ortak raporda](internal/evidence/recovery.go) toparlanma sonucu işlevsellikten ayrı tutuluyor.
+
+| Ortam | Başlangıç | B | B sınırı | Toparlanma |
+|---|---|---|---|---|
+| `kv-bed127745148` | 2,82 sn | 2,85 sn | 7,82 sn | PASS |
+| `kv-b704dcff1477` | 2,72 sn | 2,16 sn | 7,72 sn | PASS |
+
+**Kontroller** Yerel sahte HTTP sunucusunda projenin kubectl sürümünün UID ve kaynak sürümünü tek DELETE isteğinde gönderdiği doğrulandı. 13 [sahiplik ve değişim testi](cmd/runner/recovery_integration_test.go) ile [karar testleri](cmd/runner/recovery_test.go) geçti. Eksik ölçüm, aynı Pod'un tekrar sayılması, sürüm çakışması, yanlış imaj, eksik HTTP yanıtı ve doğrulanmamış temizlik olumlu sonuç vermedi. İki raporun JSON ve Markdown süreleri eşleşti.
+
+`make test`, `make test-proposals`, `make test-kyverno`, entegrasyon testleriyle yarış denetimi, `go vet`, derleme, modül, biçim, Bash sözdizimi ve `make verify-api` geçti. `make test-handoff`, `make test-e2e` ve M4'e özgü canlı deneyler bu adımda yeniden çalıştırılmadı.
+
+`make test-load` ayrıca çalıştırıldı. `kv-62de7318ff35` ortamında 600 ölçüm doğru yanıt verdi. Yük sonucu PASS ve dayanıklılık NOT_RUN kaldı. Her üç deney için geçici çalışma dizini, Kind node'u, test konteyneri ve ağın kaldırıldığı ayrıca doğrulandı.
+
+**Sınırlar** Ölçüm normal Pod silinmesini, kontrol API'sini ve yoklama süresini kapsıyor. Zaman çözünürlüğü 10 ms. İki deney genel bir hız üstünlüğü göstermiyor. Dışarıdan sürekli trafik, node kaybı veya ağ kesintisi denenmedi. Operatör bu silme işlemini başlatmıyor. Maliyet ölçülmedi.
+
 **M5 kabul kontrolleri**
 
 - [x] Tek istemciyle kontrollü HTTP yükü altında başlangıç uygulamasıyla B'yi karşılaştır.
-- [ ] İlk chaos senaryosu: yalnız sandbox'a ait pod kaybı ve toparlanma süresi; node/ağ karmaşıklığı sonra.
+- [x] Yalnızca geçici ortama ait demo Pod'u silindiğinde toparlanma süresini ölç.
 - [ ] CPU/RAM/istek başına kaynak tüketimi; tekrarlar ve eşikler önceden tanımlanır. OpenCost eklenirse maliyet tahmini ile gerçek faturayı ayır.
 - [ ] Güvenlik ve zorunlu üç doğrulama geçidi (işlevsellik, dayanıklılık, kaynak) birlikte geçerse tam-kapsam verdict üret.
 
@@ -517,7 +541,7 @@ Kural yalnızca `READ_ONLY_TMP` hatasına karşılık yazılabilir `/tmp` eklenm
 
 ## 5. Açık kararlar
 
-- AI sağlayıcısı, toparlanma süresi ve kaynak tüketimi eşikleri açık. M4.2 yerel deneyinde ilk yamadan sonra en fazla bir düzeltme var. M5.1 gecikme eşiği yalnızca yerel demoya ait.
+- AI sağlayıcısı ve kaynak tüketimi eşikleri açık. M4.2 yerel deneyinde ilk yamadan sonra en fazla bir düzeltme var. M5.1 gecikme ve M5.2 toparlanma eşikleri yalnızca yerel demoya ait.
 
 ## 6. İlerleme ve karar kaydı
 
@@ -549,5 +573,6 @@ Kural yalnızca `READ_ONLY_TMP` hatasına karşılık yazılabilir `/tmp` eklenm
 | 2026-12-26 | M4.3 tamamlandı | Üç geçersiz düzeltme kurulum öncesi engellendi. Geçerli düzeltme yeniden test edilip PASS aldı. |
 | 2026-12-26 | M4.4 tamamlandı | İki ortamda aynı ilk yama FAIL aldı. Sadece ikinci ortamda denenen düzeltme PASS aldı. Ortak rapor iki deneyin kanıtlarına bağlandı. |
 | 2026-12-26 | M5.1 tamamlandı | İstek hızı sınırlandırıldı. İki geçici Kind ortamında başlangıç ve B için 1.200 doğru yanıt alındı. B iki yük kontrolünden de geçti. |
+| 2026-12-26 | M5.2 tamamlandı | İki Kind deneyinde B'nin yeni Pod'u 2,85 ve 2,16 saniyede HTTP kontrollerini geçti. |
 
-**Sıradaki adım** M5.2 için yalnızca geçici Kind ortamındaki demo Pod'u kaybedildiğinde sunucunun yeniden ne kadar sürede doğru HTTP yanıtı verdiğini ölçmeyi planla. Denemeden önce sahiplik kontrollerini, zaman sınırını ve başarı ölçütünü belirle.
+**Sıradaki adım** M5.3 için başlangıç uygulamasıyla B'nin aynı yük altında CPU ve bellek kullanımını karşılaştır. Önce ölçüm kaynağını, tekrarları ve eşikleri belirle. İstemcinin kaynak tüketimini nasıl ayıracağımızı veya raporda nasıl belirteceğimizi netleştir.

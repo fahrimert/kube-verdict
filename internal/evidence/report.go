@@ -36,18 +36,19 @@ type Feedback struct {
 }
 
 type Report struct {
-	Load          *LoadComparison  `json:"load,omitempty"`
-	SingleAttempt bool             `json:"single_attempt,omitempty"`
-	Feedback      *Feedback        `json:"feedback,omitempty"`
-	RunID         string           `json:"run_id"` // Also the name of the local Kind cluster.
-	Started       time.Time        `json:"started_at"`
-	Finished      time.Time        `json:"finished_at"`
-	Cleanup       string           `json:"cleanup"`
-	Failure       string           `json:"run_error,omitempty"`
-	Scenarios     []Scenario       `json:"scenarios"`
-	Checks        string           `json:"criteria"`
-	Resilience    validation.Check `json:"resilience"`
-	Cost          validation.Check `json:"cost"`
+	Recovery      *RecoveryComparison `json:"recovery,omitempty"`
+	Load          *LoadComparison     `json:"load,omitempty"`
+	SingleAttempt bool                `json:"single_attempt,omitempty"`
+	Feedback      *Feedback           `json:"feedback,omitempty"`
+	RunID         string              `json:"run_id"` // Also the name of the local Kind cluster.
+	Started       time.Time           `json:"started_at"`
+	Finished      time.Time           `json:"finished_at"`
+	Cleanup       string              `json:"cleanup"`
+	Failure       string              `json:"run_error,omitempty"`
+	Scenarios     []Scenario          `json:"scenarios"`
+	Checks        string              `json:"criteria"`
+	Resilience    validation.Check    `json:"resilience"`
+	Cost          validation.Check    `json:"cost"`
 }
 
 type Scenario struct {
@@ -183,6 +184,9 @@ func (r Report) markdown() string {
 	}
 	if r.Load != nil {
 		r.Load.writeMarkdown(&b)
+	}
+	if r.Recovery != nil {
+		r.Recovery.writeMarkdown(&b)
 	}
 	fmt.Fprintf(&b, "\n## Scope\n\n%s\n\nResults apply only to this experiment. Resilience **%s** · Cost **%s**\n", r.Checks, r.Resilience, r.Cost)
 	return b.String()

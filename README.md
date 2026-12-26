@@ -232,6 +232,32 @@ The client shares the server's CPU and memory limits. The
 [local measurements](docs/experiments/readonly-root-filesystem.md#local-http-load)
 cover this single-client workload only. The operator does not run it.
 
+## Measure Pod recovery
+
+With the [local prerequisites](#run-the-operator-demo) and cached images,
+run `make test-recovery`. This standalone experiment deletes one healthy
+demo Pod from the baseline and one from B in a fresh Kind cluster. A exits
+at startup, so it has no recovery measurement. The operator never requests
+these deletions.
+
+The [sandbox](test/sandbox/recovery.sh) checks that the Pod belongs to the
+Deployment it created. It issues a normal deletion with UID and resource
+version preconditions. It waits for the old Pod to disappear and a new Pod
+from the same ReplicaSet to become Ready. The replacement must run the same
+image with the expected filesystem settings and pass all three HTTP checks.
+
+The **Pod recovery** section of `report.md` and `recovery` in `evidence.json`
+show the measured times and the local limit. B may take up to five seconds
+longer than the baseline, with a maximum of 30 seconds. A verified late
+recovery fails. An unhealthy reference, a baseline over 30 seconds, missing
+evidence within 60 seconds or unverified cleanup makes the comparison
+inconclusive. Both outcomes return a nonzero exit status. The ordinary
+policy and smoke verdicts remain separate.
+
+The [timings](docs/experiments/readonly-root-filesystem.md#pod-recovery)
+include API calls, polling and in-container checks. They cannot establish
+how long a client experienced an outage.
+
 ## How a request runs
 
 ```text

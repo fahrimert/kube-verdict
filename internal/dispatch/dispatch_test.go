@@ -281,15 +281,22 @@ func TestRejectSingleAttemptReceipt(t *testing.T) {
 	}
 }
 
-func TestRejectLoadReceipt(t *testing.T) {
-	t.Chdir(t.TempDir())
-	status, err := Once(uid, func(id string) error {
-		r := demoReport(id)
-		r.Load = &evidence.LoadComparison{Verdict: validation.Fail}
-		_, err := r.Save()
-		return err
-	})
-	if err == nil || status.Phase != Inconclusive || status.CleanupVerified {
-		t.Fatal("worker accepted a standalone load experiment")
+func TestRejectStandaloneExperiments(t *testing.T) {
+	for name, edit := range map[string]func(*evidence.Report){
+		"load":     func(r *evidence.Report) { r.Load = &evidence.LoadComparison{Verdict: validation.Fail} },
+		"recovery": func(r *evidence.Report) { r.Recovery = &evidence.RecoveryComparison{Verdict: validation.Pass} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			status, err := Once(uid, func(id string) error {
+				r := demoReport(id)
+				edit(&r)
+				_, err := r.Save()
+				return err
+			})
+			if err == nil || status.Phase != Inconclusive || status.CleanupVerified {
+				t.Fatal("worker accepted a standalone experiment")
+			}
+		})
 	}
 }

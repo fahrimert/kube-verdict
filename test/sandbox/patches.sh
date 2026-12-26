@@ -17,7 +17,8 @@ compare_patches() {
     local snapshot="$dir/pod.json"
     local check_ok=$'/healthz 200 ok\n/readyz 200 ok\n/smoke 200 ok'
     local -A inputs
-    local assessment expected revision samples
+    local assessment expected revision samples deployment recovery
+    if [[ $1 == recovery ]]; then source test/sandbox/recovery.sh; fi
     inputs[baseline]=$(k -n "$ns" create --dry-run=client -f deploy/demo/baseline.yaml -o json)
     local stages=(baseline candidate-a)
     if [[ $1 != single ]]; then stages+=(candidate-b); fi
@@ -56,7 +57,8 @@ compare_patches() {
             length == 1 and .[0].manifest_digest == $digest and .[0].policy_result == $expected
         ' <<< "$assessment" >/dev/null || return 42
         echo "Kyverno $scenario: $expected ($manifest)"
-        printf '%s' "${inputs[$scenario]}" | k -n "$ns" create -f -
+        deployment=$(printf '%s' "${inputs[$scenario]}" | k -n "$ns" create -f - -o jsonpath='{.metadata.uid}')
+        [[ -n $deployment ]]
         # A Deployment restarts a crashed container immediately. Wait for a
         # backoff window so --previous refers to a stable terminated instance.
         deadline=$((SECONDS + 60))
@@ -85,6 +87,7 @@ compare_patches() {
         check_status=null
         checks=""
         samples=null
+        recovery=null
         : > "$dir/startup.log"
         if [[ -n "$exit_code" ]]; then
             local terminated
@@ -115,15 +118,20 @@ compare_patches() {
                 and .status.containerStatuses[0].imageID == $image
                 and any(.status.conditions[]?; .type == "Ready" and .status == "True")
             ' >/dev/null || { echo "$scenario: unstable Pod" >&2; return 1; }
+            if [[ $1 == recovery && $scenario != candidate-a && $check_status == 0 && $checks == "$check_ok" ]]; then
+                recovery=$(recover_demo "$scenario" "$deployment" "$pod" "$uid" "$image_id") ||
+                    { echo "$scenario: could not verify Pod recovery" >&2; return 45; }
+            fi
         fi
         jq -c --arg scenario "$scenario" --argjson ready "$ready" --arg manifest "$manifest" --argjson kyverno "$assessment" \
             --argjson exitCode "${exit_code:-null}" --rawfile logs "$dir/startup.log" \
-            --argjson checkStatus "$check_status" --arg checks "$checks" --argjson samples "$samples" '
+            --argjson checkStatus "$check_status" --arg checks "$checks" --argjson samples "$samples" --argjson recovery "$recovery" '
             {scenario: $scenario, manifest: $manifest, kyverno: $kyverno, manifestAllowed: true,
              uid: .metadata.uid, image: .status.containerStatuses[0].imageID,
              readOnly: .spec.containers[0].securityContext.readOnlyRootFilesystem,
              ready: $ready, exitCode: $exitCode, logs: $logs, checkStatus: $checkStatus, checks: $checks}
              + (if $samples == null then {} else {load: $samples} end)
+             + (if $recovery == null then {} else {recovery: $recovery} end)
         ' "$snapshot" >&3
         if [[ "$scenario" == baseline && ( "$ready" != true || "$check_status" != 0 || "$checks" != "$check_ok" ) ]]; then
             echo "Baseline unhealthy, skipping candidates" >&2
