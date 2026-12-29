@@ -45,23 +45,10 @@ func SaveComparison(single, revised Report) (string, error) {
 		!reflect.DeepEqual(single.Scenarios, revised.Scenarios[:2]) {
 		return "", errors.New("cleanup, criteria or initial observations do not match")
 	}
-	base, a, b := revised.Scenarios[0], revised.Scenarios[1], revised.Scenarios[2]
-	if base.Name != "baseline" || a.Name != "candidate-a" || b.Name != "candidate-b" ||
-		!base.PolicyVerified() || !a.PolicyVerified() || !b.PolicyVerified() ||
-		base.Manifest == a.Manifest || b.Manifest == a.Manifest || b.Manifest == base.Manifest ||
-		base.Verdict != "" || base.StartupError != "" || a.Verdict != validation.Fail || a.StartupError != readOnlyTemp {
-		return "", errors.New("missing or inconsistent demo measurements")
+	if err := verifyDemo(revised); err != nil {
+		return "", err
 	}
-
-	for _, candidate := range revised.Scenarios[1:] {
-		decision := validation.Evaluate(validation.Evidence{
-			EnvironmentVerified: true, CandidateApplied: true,
-			Baseline: measured(base), Candidate: measured(candidate),
-		})
-		if decision.Verdict == validation.Inconclusive || decision.Verdict != candidate.Verdict {
-			return "", errors.New("verdict is unsupported by the recorded measurements")
-		}
-	}
+	base, a := revised.Scenarios[0], revised.Scenarios[1]
 
 	result := struct {
 		Baseline string  `json:"baseline_digest"`
@@ -85,4 +72,29 @@ func SaveComparison(single, revised Report) (string, error) {
 	}
 	md += "\nThe baseline is excluded from attempt counts. Both first attempts failed on read-only /tmp. Only the feedback run tested the writable /tmp revision. These results cover one synthetic workload and one pair of runs.\n"
 	return publish("comparison-"+single.RunID, "comparison.json", data, md)
+}
+
+// A is the negative control. B may have a measured failure of its own.
+func verifyDemo(r Report) error {
+	if len(r.Scenarios) != 3 {
+		return errors.New("expected three demo scenarios")
+	}
+	base, a, b := r.Scenarios[0], r.Scenarios[1], r.Scenarios[2]
+	if base.Name != "baseline" || a.Name != "candidate-a" || b.Name != "candidate-b" ||
+		!base.PolicyVerified() || !a.PolicyVerified() || !b.PolicyVerified() ||
+		base.Manifest == a.Manifest || b.Manifest == a.Manifest || b.Manifest == base.Manifest ||
+		base.Verdict != "" || base.StartupError != "" || a.Verdict != validation.Fail || a.StartupError != readOnlyTemp {
+		return errors.New("missing or inconsistent demo measurements")
+	}
+
+	for _, candidate := range r.Scenarios[1:] {
+		decision := validation.Evaluate(validation.Evidence{
+			EnvironmentVerified: true, CandidateApplied: true,
+			Baseline: measured(base), Candidate: measured(candidate),
+		})
+		if decision.Verdict == validation.Inconclusive || decision.Verdict != candidate.Verdict {
+			return errors.New("verdict is unsupported by the recorded measurements")
+		}
+	}
+	return nil
 }

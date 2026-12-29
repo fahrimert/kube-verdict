@@ -49,6 +49,7 @@ measurements yield `INCONCLUSIVE`.
 | `make validate` | Both candidates received a conclusive decision. A rejected candidate can produce `FAIL` in a successful run. |
 | `make test-patches` | The live run also reproduced the documented decisions, A = `FAIL` and B = `PASS`. |
 | `make test-feedback` | A triggered one local revision. B passed the repeated policy and runtime checks, and cleanup was verified. |
+| `make test-full` | B passed policy, functionality, load, resources and Pod recovery across two matching runs with verified cleanup. |
 | `make test-e2e` | The checked-in and generated candidates produced matching evidence, the unhealthy baseline and two disallowed changes were caught, and all five sandboxes were removed. |
 
 Use `make test-verdict` to exercise only the decision rules offline.
@@ -63,6 +64,33 @@ HTTP timeout. The runner requests cancellation after ten minutes and allows
 time for cleanup. The terminal shows the experiment steps and decisions.
 The temporary kubeconfig, Pod snapshots, startup logs and image archive are
 removed during teardown.
+
+## Combined verdict for B
+
+On 2026-12-29, [`make test-full`](../../README.md#get-one-verdict-for-b)
+returned **PASS** for B. Run `kv-28d428777e5d` measured load and server
+resources. After cleanup, run `kv-a260d7466a5a` measured Pod recovery.
+The two runs used identical Deployment inputs for each scenario and the
+same runtime image. Both cleanups were verified.
+
+- Runtime image `sha256:d302a5ad4c9383ae0dd142cfca06c1de71ec16d05a5083392f0d3a2872cd430a`
+- B manifest `sha256:3e2fd35628514a6cc2e1ad116013cb2ab994684788b17e5973fa7ea289cb91e5`
+
+Both runs reproduced the policy violation on a healthy baseline. A passed
+the policy and exited on read-only `/tmp`. B passed the policy, reached
+Ready and served all three endpoints. Both versions under load returned
+300 correct responses each, excluding warmup.
+
+| Measurement | Baseline | B | B limit |
+|---|---:|---:|---:|
+| Median of round p95s (µs) | 974 | 1002 | 2974 |
+| Server CPU (µs/request) | 434.53 | 367.41 | 543.17 |
+| Highest sampled RSS (KiB) | 8124 | 8124 | 10172 |
+| Replacement Pod serving HTTP (ms) | 1700 | 3050 | 6700 |
+
+Recovery took longer for B but stayed within the preset limit.
+The measurements describe one pair of local runs. Recovery time includes
+polling and HTTP checks. RSS samples can miss peaks.
 
 ## How the local revision works
 

@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 29 Aralık 2026 — M5.3 kapsamında [sunucunun kaynak tüketimi](README.md#compare-server-cpu-and-memory) ölçüldü. Terminalde çalışan deney istek başına CPU süresini ve sunucunun örneklenen belleğini karşılaştırıyor. M5'in ortak kararı henüz eklenmedi.
+**Durum** 29 Aralık 2026 — M5 yerel demo için tamamlandı. [`make test-full`](README.md#get-one-verdict-for-b) iki geçici Kind ortamında beş kontrolü bir araya getiriyor. İlk ortak kararda B `PASS` aldı. Operatörün kapsamı değişmedi.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -550,12 +550,24 @@ Deney öncesi seçimler
 
 **Sınırlar** Sunucunun tur sonu RSS örnekleri ara zirveleri kaçırabilir. `emptyDir` dahil Pod'un toplam belleği veya bulut faturası ölçülmedi. `cost` ve `resilience` bu deneyde `NOT_RUN`. Başlangıç sürümü hep önce çalıştığı için sonuçlar genel performans üstünlüğü iddiası taşımaz. Operatör henüz bu deneyi başlatmıyor.
 
+#### M5.4 — B için tek karar (tamamlandı)
+
+**Yöntem** [Terminal aracı](cmd/runner/full.go) önce yük ve kaynakları ölçer. İlk deney ve temizlik doğrulanırsa ikinci geçici Kind ortamında Pod toparlanmasını dener. Her ortamda sağlıklı başlangıç sürümü, salt okunur `/tmp` yüzünden açılmayan A ve yazılabilir `/tmp` eklenen B yeniden sınanır. A'nın beklenen hatası deneyin kontrolüdür.
+
+[Karar mantığı](internal/evidence/full.go) aynı komutun ürettiği raporların diskteki kopyalarını, test koşullarını, imaj ve üç manifestin özetlerini karşılaştırır. Beş kontrol geçerse PASS, doğrulanmış uygulama hatası veya eşik aşımında FAIL, eksik veya tutarsız kanıtta INCONCLUSIVE verir. Yalnızca ortak PASS komutu başarıyla bitirir. `reports/full-<ilk-deney-kimliği>/` altında `report.md` ve `verdict.json` bulunur.
+
+**Gerçek deney** [29 Aralık ölçümlerinde](docs/experiments/readonly-root-filesystem.md#combined-verdict-for-b) `kv-28d428777e5d` ortamında 600 doğru yanıt alındı. B için ortanca p95 1,002 ms, CPU 367,41 µs/istek, en yüksek RSS örneği 8124 KiB oldu. `kv-a260d7466a5a` ortamında B'nin yeni Pod'u 3,05 saniyede HTTP kontrollerini geçti (sınır 6,70 saniye). İki ortamın temizliği Docker üzerinden doğrulandı. B beş kontrolden de geçti.
+
+**Kontroller** `make test-full`, `make test`, `make test-proposals`, `make test-kyverno`, `go test -count=1 -race -tags=integration ./...`, `go vet -tags=integration,kind ./...`, derleme, modül, biçim, betik ve `make verify-api` kontrolleri geçti. [15 senaryo](cmd/runner/full_test.go) arasında değişmiş rapor, farklı imaj veya manifest, ölçüm eksikliği, başarısız temizlik ve sınır aşımı var. Son kodla gerçek raporların aynı kararı verdiği ve çakışan komut seçeneklerinin reddedildiği ayrıca doğrulandı.
+
+**Sınırlar** Mevcut standart demo imajı kullanıldı. Bu adımda `make test-image`, `make test-handoff`, `make test-e2e`, M4 Kind deneyleri ve ayrı M5 komutları tekrar çalıştırılmadı. Ortak karar terminalde sabit B için geçerli. Operatör hâlâ politika ve işlevselliği değerlendiriyor. Bulut maliyeti, üretim trafiği ve otomatik dağıtım kapsam dışı.
+
 **M5 kabul kontrolleri**
 
 - [x] Tek istemciyle kontrollü HTTP yükü altında başlangıç uygulamasıyla B'yi karşılaştır.
 - [x] Yalnızca geçici ortama ait demo Pod'u silindiğinde toparlanma süresini ölç.
 - [x] Aynı yükte sunucunun istek başına CPU süresini ve örneklenen belleğini önceden belirlenen eşiklerle karşılaştır.
-- [ ] Güvenlik ve zorunlu üç doğrulama geçidi (işlevsellik, dayanıklılık, kaynak) birlikte geçerse tam-kapsam verdict üret.
+- [x] Güvenlik, işlevsellik, yük, toparlanma ve kaynak kontrolleri birlikte geçerse B için ortak PASS üret.
 
 ### M6 — Teslim ve açık kaynak portföy
 
@@ -600,5 +612,6 @@ Deney öncesi seçimler
 | 2026-12-26 | M5.1 tamamlandı | İstek hızı sınırlandırıldı. İki geçici Kind ortamında başlangıç ve B için 1.200 doğru yanıt alındı. B iki yük kontrolünden de geçti. |
 | 2026-12-26 | M5.2 tamamlandı | İki Kind deneyinde B'nin yeni Pod'u 2,85 ve 2,16 saniyede HTTP kontrollerini geçti. |
 | 2026-12-29 | M5.3 tamamlandı | Sunucunun CPU ve bellek tüketimi yük testiyle birlikte ölçüldü. B iki planlı deneyde de yerel sınırlar içinde kaldı. |
+| 2026-12-29 | M5.4 tamamlandı | İki eşleşen Kind deneyinde beş kontrol geçti. B için tek PASS ve iki kaynak rapora bağlantı üretildi. |
 
-**Sıradaki adım** M5.4'te aynı imaj ve manifestlerle yapılan deneylerde güvenlik, işlevsellik, yük, toparlanma ve kaynak sonuçlarını tek kararda birleştir. Eksik veya uyuşmayan kanıtlarla olumlu karar üretme.
+**Sıradaki adım** M6 için yerel Helm kurulumu ve minimum RBAC kapsamını planla. Lisans, GitHub PR yetkisi ve dış sistemlere teslim ayrı kararlar olarak açık.

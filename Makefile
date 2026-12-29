@@ -30,7 +30,7 @@ CONTROLLER_GEN := .tools/bin/controller-gen
 DEMO_IMAGE := kube-verdict-demo:local
 
 .PHONY: help tools prerequisites install-tools verify-tools versions doctor run test test-verdict image test-image test-sandbox test-patches validate runner controller test-e2e test-handoff generate verify-api test-api
-.PHONY: kyverno-cli finding test-kyverno propose test-proposals test-feedback test-feedback-guards test-comparison test-load test-recovery test-resources
+.PHONY: kyverno-cli finding test-kyverno propose test-proposals test-feedback test-feedback-guards test-comparison test-load test-recovery test-resources test-full
 
 help:
 	@printf '%s\n' \
@@ -54,6 +54,7 @@ help:
 	  'make test-feedback  Test one evidence-driven revision in a disposable Kind cluster' \
 	  'make test-feedback-guards  Reject three invalid revisions in fresh Kind clusters' \
 	  'make test-comparison  Compare one attempt and one permitted revision in fresh Kind clusters' \
+	  'make test-full     Decide on B using policy, function, load, resources and Pod recovery' \
 	  'make test-load     Compare baseline and B under a fixed local HTTP workload in Kind' \
 	  'make test-resources  Compare server CPU per request and sampled RSS under the same load' \
 	  'make test-recovery  Time baseline and B recovery after deleting one demo Pod each in Kind' \
@@ -143,6 +144,9 @@ test-feedback-guards: runner proposal-cli
 
 test-comparison: runner proposal-cli
 	.tools/bin/runner -compare-feedback
+
+test-full: runner
+	.tools/bin/runner -test-full
 
 test-load: runner
 	.tools/bin/runner -test-load

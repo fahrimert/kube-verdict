@@ -29,6 +29,7 @@ type options struct {
 }
 
 func main() {
+	full := flag.Bool("test-full", false, "combine the fixed demo checks for B in two sequential Kind runs")
 	resources := flag.Bool("test-resources", false, "measure server CPU per request and sampled RSS under the fixed demo load")
 	recovery := flag.Bool("test-recovery", false, "delete one verified demo Pod each for baseline and B and measure recovery")
 	load := flag.Bool("test-load", false, "compare baseline and B under a fixed local HTTP workload")
@@ -48,15 +49,19 @@ func main() {
 	var err error
 	switch {
 	case flag.NArg() != 0 || (requested && *worker) ||
-		((*paired || *load || *recovery || *resources) && flag.NFlag() != 1) ||
+		((*full || *paired || *load || *recovery || *resources) && flag.NFlag() != 1) ||
 		((*feedback || *expectDemo) && (requested || *worker)) ||
 		(!*worker && (*controlName != "" || *namespaceUID != "")):
 		flag.Usage()
 		os.Exit(2)
-	case *paired:
+	case *full, *paired:
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		err = compareFeedback(ctx, os.Stdout)
+		if *full {
+			err = testFull(ctx, os.Stdout)
+		} else {
+			err = compareFeedback(ctx, os.Stdout)
+		}
 	case *worker:
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()

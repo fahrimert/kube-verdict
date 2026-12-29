@@ -12,8 +12,9 @@ the server start and serve requests.
 | [B](deploy/demo/candidate-b.yaml) | Yes | Writes to a memory-backed `emptyDir` mounted at `/tmp` and serves HTTP | `PASS` |
 
 This local prototype supports one synthetic workload and these fixed patches.
-A `PASS` covers the observed policy, readiness and HTTP checks in this run.
-It makes no claim about production safety, resilience or cost.
+The operator and the table above cover policy, readiness and HTTP checks.
+For a single decision that also covers load, server resources and Pod
+recovery, use [the full local test](#get-one-verdict-for-b).
 
 ## Run the operator demo
 
@@ -196,6 +197,35 @@ and makes the command fail.
 
 These [observations](docs/experiments/readonly-root-filesystem.md#paired-runs-on-2026-12-26)
 cover one demo and a local rule. The operator still uses the fixed patches.
+
+## Get one verdict for B
+
+After [local setup](#run-the-operator-demo) with the current demo image,
+run `make test-full`. The terminal runner starts two temporary Kind clusters
+in sequence. Each run repeats the baseline and both fixed patches. A must
+fail at startup because it cannot write to `/tmp`.
+
+1. Check the filesystem policy, readiness and HTTP responses. Measure
+   [latency](#compare-response-times-under-load) and
+   [CPU and memory](#compare-server-cpu-and-memory) under the same load.
+2. Only after those checks and cleanup succeed, test
+   [recovery](#measure-pod-recovery) by deleting one verified demo Pod
+   each for the baseline and B in the second cluster.
+
+Read **Final candidate-b** or open `reports/full-<first-run-id>/report.md`.
+The adjacent `verdict.json` lists each check and the source run IDs.
+The earlier per-run verdicts cover only policy and functionality.
+
+| Final result | Meaning |
+|---|---|
+| `PASS` | B passed all five checks with matching image and manifest digests, matching criteria and verified cleanup. |
+| `FAIL` | B had a confirmed functional failure or exceeded a measured limit. |
+| `INCONCLUSIVE` | Required evidence was missing, inconsistent or unverifiable. |
+
+Only a final `PASS` returns zero. The runner checks the saved reports
+against the current measurements before deciding. It never selects old
+runs from disk. This [local experiment](docs/experiments/readonly-root-filesystem.md#combined-verdict-for-b)
+does not deploy the patch to your cluster or estimate cloud costs.
 
 ## Compare response times under load
 
