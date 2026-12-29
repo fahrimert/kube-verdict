@@ -36,6 +36,7 @@ type Feedback struct {
 }
 
 type Report struct {
+	Resources     *ResourceComparison `json:"resources,omitempty"`
 	Recovery      *RecoveryComparison `json:"recovery,omitempty"`
 	Load          *LoadComparison     `json:"load,omitempty"`
 	SingleAttempt bool                `json:"single_attempt,omitempty"`
@@ -184,6 +185,9 @@ func (r Report) markdown() string {
 	}
 	if r.Load != nil {
 		r.Load.writeMarkdown(&b)
+	}
+	if r.Resources != nil {
+		r.Resources.writeMarkdown(&b)
 	}
 	if r.Recovery != nil {
 		r.Recovery.writeMarkdown(&b)

@@ -232,6 +232,36 @@ The client shares the server's CPU and memory limits. The
 [local measurements](docs/experiments/readonly-root-filesystem.md#local-http-load)
 cover this single-client workload only. The operator does not run it.
 
+## Compare server CPU and memory
+
+After [local setup](#run-the-operator-demo), rebuild the demo image and run
+the standalone resource experiment.
+
+```sh
+make image
+make test-resources
+```
+
+The runner repeats the [paced HTTP workload](#compare-response-times-under-load)
+on the baseline and B. The server samples its own CPU time and resident
+memory (RSS) on the last warmup request and at the end of each round.
+The client runs in another process and shares the container limits.
+A never starts serving requests and has no resource measurements.
+
+Read **Server resources** in `reports/<run-id>/report.md` or `resources`
+in `evidence.json`. Both limits are relative to that run's baseline.
+
+| Server measurement | Allowed increase for B |
+|---|---|
+| Mean CPU time per request over 300 responses | Larger of 25% or 100 µs per request |
+| Highest RSS sample at the end of a round | Larger of 20% or 2 MiB |
+
+Exceeding either limit fails the resource check. A failed load comparison,
+missing counters or unverified cleanup makes it inconclusive. Both outcomes
+return a nonzero exit status. The [measurements](docs/experiments/readonly-root-filesystem.md#server-resource-use)
+cover this demo process only. They can miss brief memory peaks and do not
+measure total Pod consumption or cloud cost. The operator does not run this test.
+
 ## Measure Pod recovery
 
 With the [local prerequisites](#run-the-operator-demo) and cached images,

@@ -283,8 +283,9 @@ func TestRejectSingleAttemptReceipt(t *testing.T) {
 
 func TestRejectStandaloneExperiments(t *testing.T) {
 	for name, edit := range map[string]func(*evidence.Report){
-		"load":     func(r *evidence.Report) { r.Load = &evidence.LoadComparison{Verdict: validation.Fail} },
-		"recovery": func(r *evidence.Report) { r.Recovery = &evidence.RecoveryComparison{Verdict: validation.Pass} },
+		"load":      func(r *evidence.Report) { r.Load = &evidence.LoadComparison{Verdict: validation.Fail} },
+		"recovery":  func(r *evidence.Report) { r.Recovery = &evidence.RecoveryComparison{Verdict: validation.Pass} },
+		"resources": func(r *evidence.Report) { r.Resources = &evidence.ResourceComparison{Verdict: validation.Pass} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Chdir(t.TempDir())

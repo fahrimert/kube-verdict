@@ -19,12 +19,17 @@ func main() {
 	addr := flag.String("listen", "127.0.0.1:8080", "HTTP listen address")
 	check := flag.Bool("check", false, "check the local demo on port 8080 and exit")
 	measure := flag.Bool("load", false, "measure the local demo with a fixed /smoke workload and exit")
+	resources := flag.Bool("resources", false, "sample server CPU and memory during the local workload")
 	flag.Parse()
-	if *measure {
-		if *check || flag.NArg() != 0 {
-			log.Fatal("use -load on its own")
+	if *measure || *resources {
+		if flag.NFlag() != 1 || flag.NArg() != 0 {
+			log.Fatal("use -load or -resources on its own")
 		}
-		samples, err := load.Measure(context.Background(), &http.Transport{})
+		run := load.Measure
+		if *resources {
+			run = load.MeasureResources
+		}
+		samples, err := run(context.Background(), &http.Transport{})
 		if err != nil {
 			log.Fatal(err)
 		}

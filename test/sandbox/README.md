@@ -53,6 +53,10 @@ It uses the existing deny policy. The client runs in the demo container,
 targets only loopback and does not follow redirects. The sandbox checks
 the 100m CPU and 64Mi memory limits before starting it and verifies Pod
 identity, image, restart count and readiness afterwards.
+Use `make test-resources` with the rebuilt image to run the same workload
+and [sample the server process](../../README.md#compare-server-cpu-and-memory).
+Only explicit loopback requests to `/smoke` ask for counters. The test
+uses the existing network policy and requires no additional permissions.
 Use `make test-recovery` for the [Pod recovery check](../../README.md#measure-pod-recovery).
 It only targets the healthy baseline and B in `kube-verdict-test`. The
 [ownership checks](recovery.jq) require one Deployment, one ReplicaSet

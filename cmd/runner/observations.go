@@ -188,6 +188,9 @@ func evaluateRun(report *evidence.Report, data []byte, sandboxErr error) {
 		report.Failure = "Sandbox cleanup could not be verified."
 	case records[1].Load != nil || (report.Load == nil && (records[0].Load != nil || records[2].Load != nil)):
 		report.Failure = "Unexpected load measurements."
+	case report.Resources == nil && ((records[0].Load != nil && records[0].Load.Resources != nil) ||
+		(records[2].Load != nil && records[2].Load.Resources != nil)):
+		report.Failure = "Unexpected resource measurements."
 	case records[1].Recovery != nil || (report.Recovery == nil && (records[0].Recovery != nil || records[2].Recovery != nil)):
 		report.Failure = "Unexpected Pod recovery measurements."
 	case errors.Is(sandboxErr, context.Canceled):
@@ -233,6 +236,9 @@ func evaluateRun(report *evidence.Report, data []byte, sandboxErr error) {
 	}
 	if report.Load != nil {
 		report.CompareLoad(records[0].Load, records[2].Load)
+	}
+	if report.Resources != nil {
+		report.CompareResources(records[0].Load, records[2].Load)
 	}
 	if report.Recovery != nil {
 		report.CompareRecovery(recoveryMS(records[:], 0), recoveryMS(records[:], 2))

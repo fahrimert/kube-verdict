@@ -102,11 +102,11 @@ compare_patches() {
             checks=$(k -n "$ns" exec "$pod" -c demo -- /demo-app -check 2>&1) || check_status=$?
             if [[ "$check_status" == 0 && "$checks" == "$check_ok" ]]; then
                 printf '%s\n' "$checks"
-                if [[ $1 == load && $scenario != candidate-a ]]; then
+                if [[ ( $1 == load || $1 == resources ) && $scenario != candidate-a ]]; then
                     jq -e '.spec.containers[0].resources.limits == {cpu:"100m",memory:"64Mi"}' "$snapshot" >/dev/null ||
                         { echo "$scenario: unexpected load test limits" >&2; return 1; }
                     echo "Measuring local /smoke requests for $scenario"
-                    samples=$(k -n "$ns" exec "$pod" -c demo -- /demo-app -load) ||
+                    samples=$(k -n "$ns" exec "$pod" -c demo -- /demo-app "-$1") ||
                         { echo "$scenario: incomplete load probe" >&2; return 44; }
                 fi
             else

@@ -145,6 +145,53 @@ B was faster in one run and slower in the other. Both comparisons met
 the local threshold. The order was fixed and the client shared resources
 with the server, so these runs do not establish a general speed advantage.
 
+## Server resource use
+
+The [resource test](../../README.md#compare-server-cpu-and-memory) adds
+four snapshots to the existing workload. On requests 10, 110, 210 and 310,
+the local client asks for counters on the successful `/smoke` response.
+There are no extra HTTP requests. The [server](../../internal/load/resources.go)
+checks the actual peer address and sends only two numbers.
+
+- CPU time combines user and system time for the server process using
+  [Linux getrusage with RUSAGE_SELF](https://man7.org/linux/man-pages/man2/getrusage.2.html).
+  Consecutive differences give CPU time per 100-request round. The total
+  divided by 300 gives mean CPU time per measured request. This includes
+  readiness probes, sampling and other work by the server during the window.
+- Resident set size (RSS) comes from the [Linux process memory summary](https://docs.kernel.org/filesystems/proc.html)
+  in `/proc/self/smaps_rollup`. The highest of the last three samples is
+  compared. The warmup sample is excluded. RSS is a process snapshot.
+  It does not account for the entire container, including all memory
+  charged to a memory-backed volume.
+
+The client and server share the 100m CPU and 64Mi memory limits. The
+client's counters are excluded. The [runner](../../internal/evidence/resources.go)
+requires a passing load comparison before evaluating resources. It compares
+integer CPU totals before rounding for display. Incomplete samples or a CPU
+counter that does not advance produce `INCONCLUSIVE`. The cost field stays
+`NOT_RUN`.
+
+### Observations on 2026-12-29
+
+Each comparison used the same runtime image for both versions. The first
+two runs used a locally compiled Go 1.27.5 binary in the scratch runtime
+while the builder registry was unavailable. A separate check used the
+standard Dockerfile after registry access returned. Each row covers 300
+measured responses per version, excluding warmup. All responses matched.
+
+| Kind run | Baseline CPU (µs/request) | B CPU (µs/request) | Baseline max sample (KiB) | B max sample (KiB) | Resources |
+|---|---:|---:|---:|---:|---|
+| `kv-319df119f3d4` | 362.83 | 304.91 | 8116 | 8184 | PASS |
+| `kv-590646dd06e3` | 405.85 | 304.91 | 8380 | 8296 | PASS |
+| `kv-06666cc7a67c` (standard build) | 379.54 | 311.33 | 8188 | 8164 | PASS |
+
+The two local-build runs used image digest
+`sha256:96b8f50f943000b567b079f7a205bacb2b916e7296ed2e76da3ed5d15f197ab3`.
+The standard build used
+`sha256:d302a5ad4c9383ae0dd142cfca06c1de71ec16d05a5083392f0d3a2872cd430a`.
+The baseline always ran first. The observed differences do not establish
+that the patch reduces CPU consumption for other runs or workloads.
+
 ## Pod recovery
 
 Run [the recovery test](../../README.md#measure-pod-recovery) in a fresh

@@ -23,12 +23,21 @@ const (
 // Only InvalidResponse denotes an observed bad HTTP response. Zero is
 // reserved for missing measurements, including JSON null.
 type Samples struct {
-	Warmed   int       `json:"warmed"`
-	MinGapUS int64     `json:"min_gap_us"`
-	RoundsUS [][]int64 `json:"rounds_us"`
+	Resources []Usage   `json:"resources,omitempty"`
+	Warmed    int       `json:"warmed"`
+	MinGapUS  int64     `json:"min_gap_us"`
+	RoundsUS  [][]int64 `json:"rounds_us"`
 }
 
 func Measure(ctx context.Context, transport http.RoundTripper) (Samples, error) {
+	return measure(ctx, transport, false)
+}
+
+func MeasureResources(ctx context.Context, transport http.RoundTripper) (Samples, error) {
+	return measure(ctx, transport, true)
+}
+
+func measure(ctx context.Context, transport http.RoundTripper, resources bool) (Samples, error) {
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
 	client := &http.Client{
@@ -55,7 +64,12 @@ func Measure(ctx context.Context, transport http.RoundTripper) (Samples, error) 
 		} else {
 			last = time.Now()
 		}
-		us, err := request(ctx, client)
+		var sample *Usage
+		if n := i + 1 - Warmup; resources && n >= 0 && n%Requests == 0 {
+			s.Resources = append(s.Resources, Usage{})
+			sample = &s.Resources[len(s.Resources)-1]
+		}
+		us, err := request(ctx, client, sample)
 		if err != nil {
 			return Samples{}, err
 		}
@@ -72,10 +86,13 @@ func Measure(ctx context.Context, transport http.RoundTripper) (Samples, error) 
 	return s, ctx.Err()
 }
 
-func request(ctx context.Context, client *http.Client) (int64, error) {
+func request(ctx context.Context, client *http.Client, sample *Usage) (int64, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:8080/smoke", nil)
 	if err != nil {
 		return 0, err
+	}
+	if sample != nil {
+		req.Header.Set(sampleHeader, "1")
 	}
 	start := time.Now()
 	resp, err := client.Do(req)
@@ -93,6 +110,10 @@ func request(ctx context.Context, client *http.Client) (int64, error) {
 	}
 	if resp.StatusCode != http.StatusOK || string(body) != "ok\n" {
 		return InvalidResponse, nil
+	}
+	if sample != nil {
+		sample.CPUUS = readCounter(resp.Header, cpuHeader)
+		sample.RSSKiB = readCounter(resp.Header, rssHeader)
 	}
 	return max(1, elapsed.Microseconds()), nil
 }

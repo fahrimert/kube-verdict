@@ -20,6 +20,7 @@ import (
 )
 
 type options struct {
+	resources  bool
 	recovery   bool
 	load       bool
 	single     bool
@@ -28,6 +29,7 @@ type options struct {
 }
 
 func main() {
+	resources := flag.Bool("test-resources", false, "measure server CPU per request and sampled RSS under the fixed demo load")
 	recovery := flag.Bool("test-recovery", false, "delete one verified demo Pod each for baseline and B and measure recovery")
 	load := flag.Bool("test-load", false, "compare baseline and B under a fixed local HTTP workload")
 	paired := flag.Bool("compare-feedback", false, "compare one attempt with one allowed revision in separate Kind clusters")
@@ -46,8 +48,7 @@ func main() {
 	var err error
 	switch {
 	case flag.NArg() != 0 || (requested && *worker) ||
-		(*paired && *load) || (*recovery && (*paired || *load)) ||
-		((*paired || *load || *recovery) && (*feedback || *expectDemo || requested || *worker)) ||
+		((*paired || *load || *recovery || *resources) && flag.NFlag() != 1) ||
 		((*feedback || *expectDemo) && (requested || *worker)) ||
 		(!*worker && (*controlName != "" || *namespaceUID != "")):
 		flag.Usage()
@@ -72,7 +73,7 @@ func main() {
 			}
 		}
 	default:
-		opts := options{expectDemo: *expectDemo, load: *load, recovery: *recovery}
+		opts := options{expectDemo: *expectDemo, load: *load, recovery: *recovery, resources: *resources}
 		if *feedback {
 			opts.revise = proposal.Revise
 		}
@@ -112,7 +113,11 @@ func experiment(parent context.Context, id string, timeout time.Duration, opts o
 		report.Feedback = &evidence.Feedback{}
 		data, sandboxErr = runFeedback(cmd, report.Feedback, opts.revise)
 	} else {
-		if opts.load {
+		if opts.resources {
+			report.Load = &evidence.LoadComparison{}
+			report.Resources = &evidence.ResourceComparison{}
+			cmd.Args = append(cmd.Args, "resources")
+		} else if opts.load {
 			report.Load = &evidence.LoadComparison{}
 			cmd.Args = append(cmd.Args, "load")
 		} else if opts.recovery {
@@ -142,6 +147,12 @@ func experiment(parent context.Context, id string, timeout time.Duration, opts o
 		fmt.Fprintf(out, "Load: %s — %s\n", l.Verdict, l.Reason)
 		if l.Verdict != validation.Pass {
 			return report, fmt.Errorf("load comparison: %s", l.Verdict)
+		}
+	}
+	if r := report.Resources; r != nil {
+		fmt.Fprintf(out, "Resources: %s — %s\n", r.Verdict, r.Reason)
+		if r.Verdict != validation.Pass {
+			return report, fmt.Errorf("resource comparison: %s", r.Verdict)
 		}
 	}
 	if r := report.Recovery; r != nil {

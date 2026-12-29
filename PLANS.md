@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 26 Aralık 2026 — M5.2 kapsamında [Pod kaybından sonra toparlanma testi](README.md#measure-pod-recovery) eklendi. B, iki ayrı Kind deneyinde de yeniden doğru HTTP yanıtı verdi ve yerel süre sınırının altında kaldı. Test terminalden çalışıyor.
+**Durum** 29 Aralık 2026 — M5.3 kapsamında [sunucunun kaynak tüketimi](README.md#compare-server-cpu-and-memory) ölçüldü. Terminalde çalışan deney istek başına CPU süresini ve sunucunun örneklenen belleğini karşılaştırıyor. M5'in ortak kararı henüz eklenmedi.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -525,11 +525,36 @@ Deney öncesi seçimler
 
 **Sınırlar** Ölçüm normal Pod silinmesini, kontrol API'sini ve yoklama süresini kapsıyor. Zaman çözünürlüğü 10 ms. İki deney genel bir hız üstünlüğü göstermiyor. Dışarıdan sürekli trafik, node kaybı veya ağ kesintisi denenmedi. Operatör bu silme işlemini başlatmıyor. Maliyet ölçülmedi.
 
+#### M5.3 — Sunucunun CPU ve bellek tüketimi (tamamlandı)
+
+İlk deneyden önce belirlenen koşullar
+
+- M5.1 yükünü kullan. Her sürümde 10 ısınma, en az 20 ms arayla üç tur 100'er istek. İki ayrı geçici Kind ortamında tekrarla. A açılmadığı için ölçülmez.
+- Sunucu kendi kullanıcı ve sistem CPU süresini ve RSS belleğini ısınmanın sonunda ve her tur sonunda bildirir. İstemci ayrı bir süreçtir. Sunucunun sağlık kontrolleri ile ölçüm yükü hesaba dahildir.
+- Isınma sonrası CPU farkını 300'e böl. B'nin istek başına ortalama CPU süresi başlangıç değerini en fazla %25 veya 100 µs (hangisi daha büyükse) aşabilir. Üç tur sonundaki en yüksek RSS örneği için pay %20 veya 2 MiB (hangisi daha büyükse). Küçük ölçümlerdeki oynama için seçilen bu toleranslar yerel demo varsayımıdır.
+- Eksik ya da tutarsız veride, doğrulanmamış temizlikte veya sağlıksız deneyde kaynak sonucu INCONCLUSIVE. Bu ölçüm Pod'un tamamını, gerçek bellek zirvesini veya faturayı göstermez.
+
+**Yöntem** `make test-resources` komutu için [sunucu](internal/load/resources.go) yalnızca kendi Pod'u içinden açıkça istenen başarılı `/smoke` yanıtlarına iki sayaç ekliyor. Yeni ağ izni veya ek HTTP isteği gerekmiyor. [Karşılaştırma](internal/evidence/resources.go) yalnızca yük testi geçtiğinde yapılıyor. Üç turun ayrı değerleri ve eşikler JSON ile Markdown raporlarına yazılıyor. Test istemcisi sunucunun işlem sayaçlarına dahil edilmiyor, ancak aynı konteynerin limitlerini paylaşıyor.
+
+**Deneyler** İlk derlemede Docker Hub'a ulaşılamadı. Projenin yerel Go 1.27.5 derleyicisiyle üretilen statik uygulama aynı Dockerfile'ın son aşaması kullanılarak paketlendi. İki geçici Kind ortamında bu imaj kullanıldı. Standart `make test-image` tekrarlandığında bağlantı düzeldi ve üç Docker senaryosu geçti.
+
+**Ölçümler** [İki planlı deney ve standart imajla ek doğrulama](docs/experiments/readonly-root-filesystem.md#observations-on-2026-12-29) toplam 1.800 doğru yanıt verdi. Her satırda aynı imajla yamasız sürümden B'ye geçiş gösteriliyor. Üç ortamın da temizlendiği Docker üzerinden doğrulandı.
+
+| Kind ortamı | CPU (µs/istek) | En yüksek RSS örneği (KiB) | Kaynak |
+|---|---|---|---|
+| `kv-319df119f3d4` | 362,83 → 304,91 | 8116 → 8184 | PASS |
+| `kv-590646dd06e3` | 405,85 → 304,91 | 8380 → 8296 | PASS |
+| `kv-06666cc7a67c` (standart derleme) | 379,54 → 311,33 | 8188 → 8164 | PASS |
+
+**Kontroller** `make test`, `make test-proposals`, `make test-kyverno`, `go test -count=1 -race -tags=integration ./...`, `go vet -tags=integration,kind ./...`, derleme, modül, biçim, betik ve `make verify-api` kontrolleri geçti. Eksik veya hatalı sayaçlar, düşen CPU değeri, sınır aşımı, başarısız yük ve eksik temizlik test edildi. `make test-handoff`, `make test-e2e`, M4 deneyleri, ayrı `make test-load` ve `make test-recovery` bu adımda yeniden çalıştırılmadı.
+
+**Sınırlar** Sunucunun tur sonu RSS örnekleri ara zirveleri kaçırabilir. `emptyDir` dahil Pod'un toplam belleği veya bulut faturası ölçülmedi. `cost` ve `resilience` bu deneyde `NOT_RUN`. Başlangıç sürümü hep önce çalıştığı için sonuçlar genel performans üstünlüğü iddiası taşımaz. Operatör henüz bu deneyi başlatmıyor.
+
 **M5 kabul kontrolleri**
 
 - [x] Tek istemciyle kontrollü HTTP yükü altında başlangıç uygulamasıyla B'yi karşılaştır.
 - [x] Yalnızca geçici ortama ait demo Pod'u silindiğinde toparlanma süresini ölç.
-- [ ] CPU/RAM/istek başına kaynak tüketimi; tekrarlar ve eşikler önceden tanımlanır. OpenCost eklenirse maliyet tahmini ile gerçek faturayı ayır.
+- [x] Aynı yükte sunucunun istek başına CPU süresini ve örneklenen belleğini önceden belirlenen eşiklerle karşılaştır.
 - [ ] Güvenlik ve zorunlu üç doğrulama geçidi (işlevsellik, dayanıklılık, kaynak) birlikte geçerse tam-kapsam verdict üret.
 
 ### M6 — Teslim ve açık kaynak portföy
@@ -541,7 +566,7 @@ Deney öncesi seçimler
 
 ## 5. Açık kararlar
 
-- AI sağlayıcısı ve kaynak tüketimi eşikleri açık. M4.2 yerel deneyinde ilk yamadan sonra en fazla bir düzeltme var. M5.1 gecikme ve M5.2 toparlanma eşikleri yalnızca yerel demoya ait.
+- AI sağlayıcısı henüz seçilmedi. M4.2 yerel deneyinde ilk yamadan sonra en fazla bir düzeltme var. M5.1 gecikme, M5.2 toparlanma ve M5.3 kaynak eşikleri yalnızca yerel demoya ait.
 
 ## 6. İlerleme ve karar kaydı
 
@@ -574,5 +599,6 @@ Deney öncesi seçimler
 | 2026-12-26 | M4.4 tamamlandı | İki ortamda aynı ilk yama FAIL aldı. Sadece ikinci ortamda denenen düzeltme PASS aldı. Ortak rapor iki deneyin kanıtlarına bağlandı. |
 | 2026-12-26 | M5.1 tamamlandı | İstek hızı sınırlandırıldı. İki geçici Kind ortamında başlangıç ve B için 1.200 doğru yanıt alındı. B iki yük kontrolünden de geçti. |
 | 2026-12-26 | M5.2 tamamlandı | İki Kind deneyinde B'nin yeni Pod'u 2,85 ve 2,16 saniyede HTTP kontrollerini geçti. |
+| 2026-12-29 | M5.3 tamamlandı | Sunucunun CPU ve bellek tüketimi yük testiyle birlikte ölçüldü. B iki planlı deneyde de yerel sınırlar içinde kaldı. |
 
-**Sıradaki adım** M5.3 için başlangıç uygulamasıyla B'nin aynı yük altında CPU ve bellek kullanımını karşılaştır. Önce ölçüm kaynağını, tekrarları ve eşikleri belirle. İstemcinin kaynak tüketimini nasıl ayıracağımızı veya raporda nasıl belirteceğimizi netleştir.
+**Sıradaki adım** M5.4'te aynı imaj ve manifestlerle yapılan deneylerde güvenlik, işlevsellik, yük, toparlanma ve kaynak sonuçlarını tek kararda birleştir. Eksik veya uyuşmayan kanıtlarla olumlu karar üretme.

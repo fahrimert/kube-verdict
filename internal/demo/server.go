@@ -5,6 +5,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+
+	"github.com/fahrimert/kube-verdict/internal/load"
 )
 
 // NewHandler checks storage before the caller opens a listening socket.
@@ -30,6 +32,7 @@ func probe(dir string, check func(string) error) http.HandlerFunc {
 			http.Error(w, "storage check failed", http.StatusServiceUnavailable)
 			return
 		}
+		load.AddServerUsage(w.Header(), r)
 		io.WriteString(w, "ok\n")
 	}
 }
