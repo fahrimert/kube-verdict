@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 29 Aralık 2026 — M5 yerel demo için tamamlandı. [`make test-full`](README.md#get-one-verdict-for-b) iki geçici Kind ortamında beş kontrolü bir araya getiriyor. İlk ortak kararda B `PASS` aldı. Operatörün kapsamı değişmedi.
+**Durum** 31 Aralık 2026 — M6.1 tamamlandı. [Helm paketi](charts/kube-verdict) geçici Kind ortamında `make test-handoff` ile kurulup kaldırıldı. Sınırlı yetkiler, kesintiler ve iptal canlı testte doğrulandı.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -298,9 +298,9 @@ Yerel Go testleri, yarış denetimi, `go vet`, `go mod tidy -diff`, derleme, bi�
 
 #### M2.4 — Cluster içi kurulum, sınırlı yetkiler ve iptal (tamamlandı)
 
-[Controller Deployment](config/operator/controller.yaml) geçici yönetim cluster'ında tek Pod olarak çalışır. Pod salt okunur dosya sistemiyle ve root olmayan kullanıcıyla başlar. Docker soketi ve ana makine dizinleri Pod'a bağlanmaz. Yerel çalıştırıcı Docker üzerinden deney cluster'ını yönetir.
+[Controller Deployment](charts/kube-verdict/templates/controller.yaml) geçici yönetim cluster'ında tek Pod olarak çalışır. Pod salt okunur dosya sistemiyle ve root olmayan kullanıcıyla başlar. Docker soketi ve ana makine dizinleri Pod'a bağlanmaz. Yerel çalıştırıcı Docker üzerinden deney cluster'ını yönetir.
 
-[İki ayrı ServiceAccount](config/operator/rbac.yaml) yalnızca `kv-requests` içindeki istekler ve bu namespace'in kimlik kontrolü için yetkilendirildi. Controller isteği izleyip finalizer için güncelleyebilir. Yerel çalıştırıcıya 30 dakikalık token istenir. Bu hesap istekleri okuyup durumlarını yazabilir. Her iki hesabın da Secret okuma, Pod oluşturma, başka namespace'te istek listeleme ve istek silme yetkileri canlı testte reddedildi.
+[İki ayrı ServiceAccount](charts/kube-verdict/templates/rbac.yaml) yalnızca `kv-requests` içindeki istekler ve bu namespace'in kimlik kontrolü için yetkilendirildi. Controller isteği izleyip finalizer için güncelleyebilir. Yerel çalıştırıcıya 30 dakikalık token istenir. Bu hesap istekleri okuyup durumlarını yazabilir. Her iki hesabın da Secret okuma, Pod oluşturma, başka namespace'te istek listeleme ve istek silme yetkileri canlı testte reddedildi.
 
 Controller, iş kabul edilmeden önce `kubeverdict.fahrimert.github.io/cleanup` finalizer'ını ekler. Çalıştırıcı ortamı kurmadan önce deney kimliğini yazar. Başlamamış bir istek hemen silinebilir. Çalışan isteğin silinmesi deneyi iptal eder. Temizlik doğrulanmazsa kayıt inceleme için kalır. Controller yalnızca kendi finalizer'ını kaldırır.
 
@@ -571,7 +571,30 @@ Deney öncesi seçimler
 
 ### M6 — Teslim ve açık kaynak portföy
 
-- [ ] Helm kurulumu ve minimum RBAC. İsteğe bağlı olarak GitHub PR teslimi, ayrı onaylı GitHub yetkisi, production deploy yok.
+#### M6.1 — Yerel Helm kurulumu ve yetkiler (tamamlandı)
+
+**Kapsam** [Helm paketi](charts/kube-verdict) mevcut controller Deployment'ını ve sekiz kimlik ve yetki kaynağını tek sürümde yönetir. [Başlatıcı](test/operator/handoff.sh) önce geçici Kind ortamının kimliğini doğrular, CRD'yi kaydeder ve `kv-requests` namespace'ini oluşturur. Helm'e geçici kubeconfig ve context açıkça verilir. Kurulum değerleri, yerel imaj etiketini belirleyen ortam adı ile namespace UID'sidir. Helm için sistemdeki v3.19.4 kullanıldı. `make tools` Helm kurmaz.
+
+**Yetkiler** Taşınan RBAC dosyası öncekiyle aynı. Controller isteği izleyip finalizer ve durum yazabiliyor. Makinedeki çalıştırıcı istekleri okuyup durum yazabiliyor. İki hesap yalnızca `kv-requests` namespace'inin kimliğini sorgulayabiliyor. Docker soketi ve çalıştırıcı kimlik bilgileri pakete girmiyor. Rapordaki sonuçlar operatörün mevcut politika ve işlevsellik kontrollerine ait. M5'in beşli kararı terminalde kaldı.
+
+**Çevrimdışı kontroller** `make verify-chart` ile Helm lint ve şablon üretimi geçti. Hatalı namespace, eksik veya geçersiz UID, hatalı ortam adı ve ek imaj parametresi reddedildi. `helm package` çıktısı aynı değerlerle kaynak dizinle aynı nesneleri üretti. `make test`, `go test -count=1 -race -tags=integration ./...`, `go vet -tags=integration,kind ./...`, derleme, modül, API, biçim ve Bash sözdizimi kontrolleri geçti.
+
+**Canlı kontrol** `make test-handoff` geçici yönetim ortamı `kv-e8e9185c-698` içinde geçti. Her iki hesapta da Secret okuma ve listeleme, Pod ve Deployment oluşturma, istek oluşturma ve silme, başka namespace'te istek listeleme reddedildi.
+
+| Deney | Müdahale | Gözlem |
+|---|---|---|
+| `kv-26f3571635db` | Controller Pod'u değişti | Tek deney tamamlandı. A FAIL, B PASS |
+| `kv-b767cf82b480` | Yerel çalıştırıcı durdurulup tekrar başlatıldı | Aynı kimlikle INCONCLUSIVE iletildi. İkinci deney başlamadı |
+| `kv-892480ed2e03` | Controller kapalıyken aktif istek silindi | Deney iptal edildi. Temizlikten sonra controller geri geldi ve finalizer kaldırıldı |
+
+Başlatıcı çalıştırıcıyı durdurdu ve bekleyen istek kalmadığını doğruladı. Helm kaldırıldığında dokuz kaynak silindi, CRD ve aynı UID'li namespace korundu. Ardından geçici yönetim ortamı da silindi. Dört ortamın Docker kaynakları, geçici dizinleri ve controller imaj etiketi ayrıca kontrol edildi.
+
+**Sınırlar** Deneme tek kullanımlık yerel yönetim ortamında tek Helm kurulumu içindir. Kalıcı kurulum, sürüm yükseltme ve gerçek sistemlere teslim denenmedi. Ayrı `make test-api`, `make test-e2e` ve `make test-full` bu adımda tekrarlanmadı.
+
+**M6 kabul kontrolleri**
+
+- [x] Yerel Helm kurulumu, sınırlı RBAC ve kaldırma.
+- [ ] İsteğe bağlı GitHub PR teslimi için ayrı yetki onayı al. Production'a otomatik dağıtım yok.
 - [ ] GitOps PR'a manifest diff, gerçek evidence ve sınırlamalar dahil et; stale source/commit kontrolünü planla.
 - [ ] README, kurulum, mimari, tekrar edilebilir demo, gerçek benchmark yöntemi, testler ve lisans.
 - [ ] CV ve GitHub'da yalnız gerçekleştirilmiş özellikleri/ölçümleri belirt; özgünlük iddialarını ayrıca araştır.
@@ -613,5 +636,6 @@ Deney öncesi seçimler
 | 2026-12-26 | M5.2 tamamlandı | İki Kind deneyinde B'nin yeni Pod'u 2,85 ve 2,16 saniyede HTTP kontrollerini geçti. |
 | 2026-12-29 | M5.3 tamamlandı | Sunucunun CPU ve bellek tüketimi yük testiyle birlikte ölçüldü. B iki planlı deneyde de yerel sınırlar içinde kaldı. |
 | 2026-12-29 | M5.4 tamamlandı | İki eşleşen Kind deneyinde beş kontrol geçti. B için tek PASS ve iki kaynak rapora bağlantı üretildi. |
+| 2026-12-31 | M6.1 tamamlandı | Helm kurulumu ve kaldırma, iki hesabın yetkileri ve üç canlı istek doğrulandı. Dört Kind ortamı temizlendi. |
 
-**Sıradaki adım** M6 için yerel Helm kurulumu ve minimum RBAC kapsamını planla. Lisans, GitHub PR yetkisi ve dış sistemlere teslim ayrı kararlar olarak açık.
+**Sıradaki adım** M6.2'de GitOps incelemesi için yerel taslağı planla. Manifest farkını ölçümle ilişkilendir, kaynak veya commit değişince eski kanıt kullanımını önle. GitHub'da PR açma ayrı onaya bağlı. M0'da seçilen Apache-2.0 lisansının dosyası henüz eklenmedi.

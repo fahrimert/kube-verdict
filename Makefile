@@ -29,6 +29,7 @@ KUBEBUILDER := .tools/bin/kubebuilder
 CONTROLLER_GEN := .tools/bin/controller-gen
 DEMO_IMAGE := kube-verdict-demo:local
 
+.PHONY: verify-chart
 .PHONY: help tools prerequisites install-tools verify-tools versions doctor run test test-verdict image test-image test-sandbox test-patches validate runner controller test-e2e test-handoff generate verify-api test-api
 .PHONY: kyverno-cli finding test-kyverno propose test-proposals test-feedback test-feedback-guards test-comparison test-load test-recovery test-resources test-full
 
@@ -63,7 +64,8 @@ help:
 	  'make verify-api    Check generated files without modifying them' \
 	  'make test-api      Validate the API in a disposable Kind cluster' \
 	  'make controller    Build the ValidationRun controller' \
-	  'make test-handoff  Test RBAC, controller and worker restarts, and cancellation in Kind'
+	  'make verify-chart  Lint and render the local Helm chart offline' \
+	  'make test-handoff  Test Helm, RBAC, restarts and cancellation in Kind'
 
 generate: verify-tools
 	$(CONTROLLER_GEN) object crd paths=./api/... output:crd:dir=config/crd/bases
@@ -163,7 +165,10 @@ test-e2e: runner proposal-cli
 controller: verify-tools
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags="-s -w" -o .tools/bin/controller ./cmd/controller
 
-test-handoff: controller runner verify-api
+verify-chart:
+	bash test/operator/chart.sh
+
+test-handoff: verify-chart controller runner verify-api
 	timeout 1200 bash test/sandbox/run.sh control
 
 prerequisites:

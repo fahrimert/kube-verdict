@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
 # Sourced after the launcher has verified the disposable Kind control plane.
+# Do not inherit Helm API server, token, impersonation or storage overrides.
+control_helm() {
+    timeout 100 env -i PATH="$PATH" HOME="$dir" helm \
+        --kubeconfig "$KUBECONFIG" --kube-context "$context" --namespace kv-requests "$@"
+}
+
 install_controller() {
     local image="kube-verdict-controller:$name"
     mkdir "$dir/image"
@@ -9,12 +15,40 @@ install_controller() {
     engine image save --platform linux/amd64 -o "$dir/controller.tar" "$image"
     kind load image-archive --name "$name" "$dir/controller.tar"
     k label namespace kv-requests pod-security.kubernetes.io/enforce=restricted
-    k create -f config/operator/rbac.yaml
-    sed -e "s/CONTROLLER_IMAGE/$image/" -e "s/NAMESPACE_UID/$1/" config/operator/controller.yaml | k create -f -
+    control_helm install kube-verdict charts/kube-verdict --wait --timeout 75s \
+        --set-string "controlName=$name" --set-string "namespaceUID=$1"
     k -n kv-requests rollout status deployment/kv-controller --timeout=55s
+    k -n kv-requests get deployment kv-controller -o json |
+        jq -e --arg image "$image" --arg uid "$1" '
+            .metadata.annotations["meta.helm.sh/release-name"]=="kube-verdict" and
+            .spec.template.spec.serviceAccountName=="kv-controller" and
+            (.spec.template.spec.containers | length)==1 and
+            (.spec.template.spec.containers[0] |
+                .image==$image and .imagePullPolicy=="Never" and
+                .args==["--namespace-uid="+$uid] and
+                .securityContext.readOnlyRootFilesystem==true and
+                .securityContext.allowPrivilegeEscalation==false)' >/dev/null
     # Export only the endpoint and public CA. The worker has no admin fallback.
     k config view --minify --raw -o json | jq 'del(.users, .contexts[].context.user)' > "$dir/worker.conf"
     k -n kv-requests create token kv-worker --duration=30m > "$dir/worker.token"
+}
+
+uninstall_controller() {
+    local remaining
+    kill -TERM "$worker_pid"
+    wait "$worker_pid"
+    worker_pid=
+    # Never remove the reconciler while a request might still need its finalizer.
+    k -n kv-requests get "$resource" -o json | jq -e '.items==[]' >/dev/null
+    control_helm uninstall kube-verdict --wait --timeout 75s
+    remaining=$(k -n kv-requests get --ignore-not-found -o name \
+        deployment/kv-controller serviceaccount/kv-controller serviceaccount/kv-worker \
+        role/kv-controller role/kv-worker rolebinding/kv-controller rolebinding/kv-worker \
+        clusterrole/kv-check-namespace clusterrolebinding/kv-check-namespace)
+    [[ -z "$remaining" ]]
+    k get "crd/$resource" -o name
+    [[ $(k get namespace kv-requests -o jsonpath='{.metadata.uid}') == "$1" ]]
+    echo "Verified Helm uninstall, preserved CRD and namespace"
 }
 
 permission() {
@@ -32,16 +66,21 @@ test_permissions() {
     for account in kv-controller kv-worker; do
         permission "$account" yes get namespaces/kv-requests
         permission "$account" no get namespaces/default
+        permission "$account" yes get "$resource"
         permission "$account" yes list "$resource"
         permission "$account" yes update "$resource" --subresource=status
         permission "$account" no delete "$resource"
         permission "$account" no list "$resource" --namespace=default
+        permission "$account" no create "$resource"
         permission "$account" no get secrets
+        permission "$account" no list secrets
+        permission "$account" no create deployments.apps
         permission "$account" no create pods
         permission "$account" no create rolebindings
     done
     permission kv-controller yes watch "$resource"
     permission kv-controller yes update "$resource"
+    permission kv-worker no watch "$resource"
     permission kv-worker no update "$resource"
     permission kv-worker no patch "$resource"
     echo "Verified controller and worker permissions"
@@ -119,6 +158,7 @@ test_handoff() {
     k -n kv-requests delete "$resource/demo" --timeout=30s
     test_worker_restart "$namespace_uid"
     test_cancellation
+    uninstall_controller "$namespace_uid"
 }
 
 check_cleanup() {

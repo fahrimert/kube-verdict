@@ -26,9 +26,23 @@ access to the subresource as a whole. Use only the isolated test setup.
 
 ## Installation and identities
 
-The [launcher](handoff.sh) creates the [roles](../../config/operator/rbac.yaml)
-and renders the [Deployment](../../config/operator/controller.yaml) with
-the unique local image tag and the verified namespace UID. The build context
+Run `make verify-chart` with Helm on your PATH for the offline checks.
+Run `make test-handoff` for the full installation test. Use the
+[launcher](handoff.sh) only with the disposable local Kind setup. It checks
+the node, network, API endpoint and context before bootstrapping the
+[CRD](../../config/crd/bases/kubeverdict.fahrimert.github.io_validationruns.yaml)
+and `kv-requests`. These two objects belong to the launcher.
+
+Helm installs one release named `kube-verdict`. The [chart](../../charts/kube-verdict)
+owns the [Deployment](../../charts/kube-verdict/templates/controller.yaml)
+and [eight identity and access objects](../../charts/kube-verdict/templates/rbac.yaml).
+Its [schema](../../charts/kube-verdict/values.schema.json) accepts only the
+control cluster name and namespace UID. The former selects a preloaded image
+tag. The latter is checked against the API by the controller and worker.
+Input validation alone cannot establish the identity of a cluster.
+
+The launcher passes an explicit kubeconfig and context to Helm with a clean
+environment. It keeps worker credentials outside the chart. The build context
 contains only the static controller binary. The Pod runs as UID 65532 with a
 read-only root filesystem, no host mounts and no Docker socket. The namespace
 enforces the [restricted Pod security standard](https://kubernetes.io/docs/concepts/security/pod-security-standards/).
@@ -46,6 +60,13 @@ on teardown. The launcher retains administrator access to its own control
 cluster. The worker has local Docker access and runs under the same OS user.
 These identities limit API calls and do not isolate the host from the worker.
 
+After the cancellation test, the launcher stops the worker and checks for
+outstanding requests before uninstalling. It verifies that all nine release
+objects are gone and that the CRD and original namespace still exist.
+Deleting the disposable cluster then removes those remaining objects.
+This flow tests one local installation and removal. It does not cover
+upgrades, concurrent releases or persistent clusters.
+
 ## Reproduce the API checks
 
 Run `make tools` to install pinned binaries. The first Go build also needs
@@ -62,7 +83,7 @@ synthetic. It does not deploy the demo.
 ## Run with real demo results
 
 Run `make test-handoff` from the repository root after preparing the
-[local images and tools](../sandbox/README.md). The test needs `jq` and
+[local images and tools](../sandbox/README.md). The test needs Helm, `jq` and
 enough resources for two concurrent single-node Kind clusters. It creates
 one control cluster and three successive experiment clusters on the local
 Docker engine. Each experiment has its own teardown. It uses no existing

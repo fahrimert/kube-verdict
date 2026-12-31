@@ -22,11 +22,14 @@ Use a trusted Linux amd64 machine with Bash, GNU Make, coreutils, curl, tar,
 gzip, jq and a local Docker engine at `/var/run/docker.sock`. Docker needs
 BuildKit and `docker image save --platform` support. Allow space for two
 concurrent single-node Kind clusters. Kind creates privileged node containers.
+For the operator demo, provide Helm on your PATH (tested with v3.19.4).
+`make tools` does not install Helm. The standalone patch tests work without it.
 
 Run from the repository root. First-time setup needs network access for
 tool binaries, Go modules and container images.
 
 ```sh
+make verify-chart
 make tools
 make doctor
 make test
@@ -37,10 +40,13 @@ make test-handoff
 ```
 
 With those dependencies cached, repeat just `make test-handoff`. The test
-creates a temporary control cluster, installs the CRD, roles and controller,
-starts a local worker, and submits three requests in sequence. It uses
-explicit temporary kubeconfigs and removes the clusters on normal exit.
-The controller is installed only for the duration of the test.
+creates a temporary control cluster and registers the ValidationRun CRD.
+It installs the [Helm chart](charts/kube-verdict) in `kv-requests`, checks
+the permissions of both accounts, starts a worker on the host and submits
+three requests in sequence. The [launcher](test/operator/README.md#installation-and-identities)
+uses explicit temporary kubeconfigs. Once the requests are gone, it
+uninstalls the release and checks that the CRD and namespace remain before
+removing the control cluster.
 
 | What the test does | What to look for |
 |---|---|
@@ -378,6 +384,7 @@ The network checks cover specific paths and do not prove complete isolation.
 |---|---|
 | `make test` | Go tests, including interrupted claims and changed evidence |
 | `make verify-api` | Check generated API files for drift |
+| `make verify-chart` | Lint the chart and test accepted and rejected inputs without a cluster |
 | `make test-api` | Verify the CRD and its status rules in a disposable cluster |
 | `make validate` | Compare both patches once without the operator |
 | `make test-e2e` | Compare fixed and generated candidates, then test an unhealthy baseline, a disallowed mount and a shared group change |

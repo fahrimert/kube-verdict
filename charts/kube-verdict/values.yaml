@@ -1,0 +1,3 @@
+# The local launcher supplies both values after verifying its Kind cluster.
+# controlName selects the preloaded image tag. namespaceUID pins kv-requests.
+{}

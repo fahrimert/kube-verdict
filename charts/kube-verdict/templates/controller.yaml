@@ -1,3 +1,6 @@
+{{- if ne .Release.Namespace "kv-requests" }}
+{{- fail "KubeVerdict requires namespace kv-requests" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -24,9 +27,10 @@ spec:
           type: RuntimeDefault
       containers:
         - name: controller
-          image: CONTROLLER_IMAGE
+          image: {{ printf "kube-verdict-controller:%s" .Values.controlName | quote }}
           imagePullPolicy: Never
-          args: ["--namespace-uid=NAMESPACE_UID"]
+          args:
+            - {{ printf "--namespace-uid=%s" .Values.namespaceUID | quote }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

@@ -1,0 +1,5 @@
+apiVersion: v2
+name: kube-verdict
+description: Controller and worker permissions for the local KubeVerdict Kind demo
+type: application
+version: 0.1.0
