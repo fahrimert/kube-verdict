@@ -92,9 +92,30 @@ Recovery took longer for B but stayed within the preset limit.
 The measurements describe one pair of local runs. Recovery time includes
 polling and HTTP checks. RSS samples can miss peaks.
 
+### Review example on 2026-12-31
+
+The [local review](../../README.md#prepare-a-local-review-for-b) for
+[commit 890a4c3](https://github.com/fahrimert/kube-verdict/commit/890a4c302ed337da5699b262ba16d0e5bb5cefda)
+repeated the full test. The baseline and B each served 300 correct
+responses. B passed all five checks. Both cleanups were verified.
+
+| Measurement | Baseline | B | B limit |
+|---|---:|---:|---:|
+| Median of round p95s (µs) | 1158 | 1049 | 3158 |
+| Server CPU (µs/request) | 415.84 | 334.62 | 519.80 |
+| Highest sampled RSS (KiB) | 8124 | 8204 | 10172 |
+| Replacement Pod serving HTTP (ms) | 3090 | 2130 | 8090 |
+
+Run `kv-d9c9b6f29d4e` supplied load and server measurements.
+Run `kv-875fbc71cbb4` supplied recovery measurements.
+`make check-review` verified the local draft against that checkout.
+This is a historical result. After any new commit, run `make review`
+again before relying on a draft. The two dates show variation in
+latency and recovery even for the same demo.
+
 ## How the local revision works
 
-The [feedback experiment](../../README.md#try-a-single-local-revision)
+The [feedback experiment](../experiments.md#try-a-single-local-revision)
 checks the baseline and generated A together before deploying either one.
 It keeps the same cluster, network policy and baseline for both attempts.
 The runner uses the ordinary evidence checks on the first two observations
@@ -134,7 +155,7 @@ provider would behave.
 
 ## Local HTTP load
 
-Follow [the load test instructions](../../README.md#compare-response-times-under-load)
+Follow [the load test instructions](../experiments.md#compare-response-times-under-load)
 to repeat the experiment. The baseline and B use the same demo image in
 one disposable Kind cluster per run. The [client](../../internal/load/load.go)
 runs alongside the server inside the same container. They share a CPU
@@ -175,7 +196,7 @@ with the server, so these runs do not establish a general speed advantage.
 
 ## Server resource use
 
-The [resource test](../../README.md#compare-server-cpu-and-memory) adds
+The [resource test](../experiments.md#compare-server-cpu-and-memory) adds
 four snapshots to the existing workload. On requests 10, 110, 210 and 310,
 the local client asks for counters on the successful `/smoke` response.
 There are no extra HTTP requests. The [server](../../internal/load/resources.go)
@@ -222,7 +243,7 @@ that the patch reduces CPU consumption for other runs or workloads.
 
 ## Pod recovery
 
-Run [the recovery test](../../README.md#measure-pod-recovery) in a fresh
+Run [the recovery test](../experiments.md#measure-pod-recovery) in a fresh
 local Kind cluster. It uses the fixed deployments. The runner captures the
 Deployment UID at creation and verifies the Pod → ReplicaSet → Deployment
 chain before deleting a single healthy Pod. A conflict on the Pod UID or

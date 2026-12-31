@@ -86,11 +86,33 @@ test_permissions() {
     echo "Verified controller and worker permissions"
 }
 
+# Rollout status can finish while the known old Pod is still listed.
+# Wait for it to disappear. Never choose between two possible replacements.
 controller_uid() {
-    k -n kv-requests get pod -l app=kv-controller -o json |
-        jq -er 'select((.items | length)==1) | .items[0] |
-            select(.spec.serviceAccountName=="kv-controller" and all(.spec.volumes[]; has("hostPath")|not)) |
-            .metadata.uid'
+    local previous=${1:-} deadline=$((SECONDS + 45)) uid
+    while true; do
+        uid=$(k -n kv-requests get pod -l app=kv-controller -o json |
+            jq -er --arg old "$previous" '
+                .items |
+                if type != "array" or any(.[];
+                    (.metadata.uid | type != "string" or length == 0) or
+                    .spec.serviceAccountName != "kv-controller" or
+                    any(.spec.volumes[]?; has("hostPath")))
+                then error("Unexpected controller Pod identity or mount")
+                elif (map(select(.metadata.uid != $old)) | length) > 1
+                then error("Multiple possible controller Pods")
+                elif length == 1 and .[0].metadata.uid != $old and
+                    .[0].metadata.deletionTimestamp == null and
+                    any(.[0].status.conditions[]?; .type=="Ready" and .status=="True")
+                then .[0].metadata.uid
+                else "waiting" end') || return 1
+        if [[ $uid != waiting ]]; then
+            printf '%s\n' "$uid"
+            return 0
+        fi
+        (( SECONDS < deadline )) || { echo "Timed out waiting for a single Ready controller Pod" >&2; return 1; }
+        sleep 1
+    done
 }
 
 start_worker() {
@@ -120,7 +142,7 @@ test_handoff() {
     k -n kv-requests rollout restart deployment/kv-controller
     k -n kv-requests rollout status deployment/kv-controller --timeout=55s
     local replacement
-    replacement=$(controller_uid)
+    replacement=$(controller_uid "$pod_uid")
     [[ $replacement != "$pod_uid" ]]
     echo "Replacement controller Pod $replacement, unchanged worker $worker_pid"
     # An idle wait is normal during Kind startup. Fail immediately on an API

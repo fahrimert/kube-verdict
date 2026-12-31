@@ -89,6 +89,13 @@ one control cluster and three successive experiment clusters on the local
 Docker engine. Each experiment has its own teardown. It uses no existing
 Kubernetes context. The outer test has a 20-minute timeout.
 
+Before creating the control cluster, the [rollout test](controller_test.sh)
+replays Pod listings locally. Run `bash test/operator/controller_test.sh`
+with jq to repeat just this check. During a live restart, the harness waits
+for the old UID to disappear and a single replacement to be Ready. It
+rejects multiple possible replacements, an unexpected service account,
+host mounts and API errors.
+
 ## What crosses the boundary
 
 ```text

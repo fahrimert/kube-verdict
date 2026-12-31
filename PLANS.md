@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 31 Aralık 2026 — M6.2 kapsamında [yerel inceleme taslağı](README.md#prepare-a-local-review-for-b) ve kaynak değişikliği kontrolü eklendi. GitHub PR teslimi ayrı onaya bağlı.
+**Durum** 31 Aralık 2026 — M0–M6 tamamlandı. Yerel MVP, tek bir demo uygulamasında iki yamayı sınar ve inceleme için kanıt üretir. [Başlangıç rehberi](README.md#local-setup) ve [mimari](docs/architecture.md) yayıma hazır.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -16,38 +16,22 @@
 
 DevOps ekiplerinin güvenlik düzeltmelerini canlı ortamı bozma korkusu olmadan değerlendirmesine yardım etmek. Örneğin bir Deployment'ın `readOnlyRootFilesystem` ayarını etkinleştirmek istenebilir. Ancak uygulama `/tmp` alanına yazıyorsa yama statik kontrolden geçse bile uygulama çalışmayabilir.
 
-KubeVerdict önce sağlıklı bir baseline oluşturur, aday yamayı izole test ortamında uygular, güvenlik kontrolü ve çalışma zamanı testleriyle değerlendirir. Kötü yamayı nedenleriyle reddeder; düzeltilmiş yamayı yeniden deneyebilir. Gelecekte aynı akışta işlevsellik, dayanıklılık ve kaynak/maliyet etkisi için kanıt üretip insan onayına sunar.
+KubeVerdict, Go ile geliştirilmiş bir Kubernetes operatörü ve yerel deney aracıdır. Kyverno, salt okunur kök dosya sistemi kuralını kontrol eder. İki aday da kuralı geçer. İlk adayda uygulama geçici dosya yazamadığı için başlamaz. İkinci aday yalnızca `/tmp` için sınırlı yazma alanı açar. Uygulama bu kez başlar ve HTTP kontrollerine yanıt verir.
 
-Bu bir güvenlik tarayıcısı, Kubernetes dağıtımı veya otonom production deployment aracı değildir. Test sonuçları mutlak güvenlik kanıtı değildir; ölçülen koşullarla sınırlıdır.
+**Kısa portföy özeti** Go ve controller-runtime ile bir Kubernetes operatörü geliştirdim. Kyverno kontrolünden geçen iki yamayı geçici Kind ortamında çalıştırıp birinin uygulamayı bozduğunu gösterdim. Yerel çalıştırıcı, yük altında gecikmeyi, CPU ve bellek tüketimini ve Pod yeniden oluşturulduğunda toparlanmayı da ölçüyor. Sonucu Git commit'ine bağlı bir inceleme raporuyla sunuyor.
 
-## 2. Hedef mimari (taslak)
+## 2. Uygulanan mimari
 
-```text
-Manuel bulgu + aday manifest (MVP)
-             │
-             ▼
-KubeVerdict Controller / ValidationRun (taslak API)
-             │
-             ▼
-Validation worker → izole Kind test ortamı
-             │
-             ├─ baseline: güvenlik bulgusu + sağlıklı işlev
-             ├─ aday yama: aynı kontrollü senaryo
-             ├─ hedef politika + runtime smoke testi
-             └─ loglar / olaylar / ölçümler
-             │
-             ▼
-Verdict + evidence → yalnızca test kaynaklarını temizle
-```
+[Mimari ve hata durumları](docs/architecture.md) · [Kurulum](README.md#local-setup) · [Deney komutları](docs/experiments.md)
 
-Nihai tasarımda bulgular Kyverno/Trivy/Kubescape'ten gelebilir, aday yama manuel veya AI tarafından üretilebilir. AI başarısızlık kanıtından revizyon önerebilir; doğrulama kararını test motoru verir. Sonraki aşamada dayanıklılık ve kaynak tüketimi ölçülür, başarılı sonuçtan insan onaylı GitOps PR hazırlanır.
+| Akış | Gerçek kapsam |
+|---|---|
+| Operatör | Helm ile geçici yönetim ortamına kurulur. `ValidationRun` üzerinden sabit demoyu yönetir. İki adayın politika ve işlevsellik sonuçlarını yayımlar. |
+| Yerel çalıştırıcı | Docker erişimi ana makinede kalır. Ayrı Kind ortamında deney yapar ve temizliği doğrular. |
+| Kural tabanlı düzeltme | Bilinen `/tmp` hatasında bir kez izinli düzeltme üretip dener. |
+| Tam karar ve inceleme | Terminalde iki deneyi eşleştirir. Beş kontrolden geçen B için yerel Git farkı ve ölçümlerle inceleme taslağı oluşturabilir. |
 
-**Bileşenlerin planlanan görevleri**
-- Go + Kubebuilder/controller-runtime: controller, CRD, durum yönetimi.
-- Kind ortamlarını yerel çalıştırıcı kurup kaldırır. M2.1'de yönetim cluster'ı ve deney cluster'ı ayrı Docker ağlarında çalıştı. Controller'a Docker soketi veya deney cluster'ının yönetici bilgileri verilmeyecek.
-- Doğrudan belirlenmiş smoke test ve hedef manifest kontrolü: ilk sürümün doğrulama motoru.
-- Kyverno, k6, OpenTelemetry, Chaos Mesh, OpenCost, GitHub API, Helm ve LLM: ihtiyaç oluştuğu milestone'da değerlendirilir.
-- Başlangıçta tek repo ve küçük Go bileşenleri. Dashboard, merkezi DB ve mesaj kuyruğu şimdilik yok.
+Gerçek iş yükleri, harici yapay zekâ sağlayıcısı, otomatik GitHub PR, bulut faturası ve üretim dağıtımı yerel MVP kapsamı dışındadır.
 
 ## 3. İlk deney: başarı tanımı
 
@@ -82,7 +66,7 @@ M1.9 kanıt raporunun kapsamı
 
 - Go 1.27.5, Kind v0.33.0 ve Kubernetes v1.36.4. Projeye özel araçlar `.tools/` altında tutulacak ve Makefile ile yönetilecek. Sistem araçları korunacak. Yerel araçlar Git'e eklenmeyecek.
 - Demo servisi Go standart kütüphanesindeki `net/http` paketini kullanacak. Yerel Go runner, Kind ve kubectl ile geçici deney ortamını yönetecek. Kanıtlar JSON ve Markdown biçiminde üretilecek.
-- M2'de Kubebuilder ve controller-runtime kullanılacak. Lisans olarak Apache-2.0 seçildi. Lisans dosyası henüz eklenmedi.
+- M2'de Kubebuilder ve controller-runtime kullanılacak. Lisans olarak Apache-2.0 seçildi. M6.3'te [lisans dosyası](LICENSE) eklendi.
 
 ### M0.1 — Projeye özel geliştirme ortamı (tamamlandı)
 
@@ -569,7 +553,7 @@ Deney öncesi seçimler
 - [x] Aynı yükte sunucunun istek başına CPU süresini ve örneklenen belleğini önceden belirlenen eşiklerle karşılaştır.
 - [x] Güvenlik, işlevsellik, yük, toparlanma ve kaynak kontrolleri birlikte geçerse B için ortak PASS üret.
 
-### M6 — Teslim ve açık kaynak portföy
+### M6 — Teslim ve açık kaynak portföy (yerel MVP tamamlandı)
 
 #### M6.1 — Yerel Helm kurulumu ve yetkiler (tamamlandı)
 
@@ -591,27 +575,40 @@ Başlatıcı çalıştırıcıyı durdurdu ve bekleyen istek kalmadığını do�
 
 **Sınırlar** Deneme tek kullanımlık yerel yönetim ortamında tek Helm kurulumu içindir. Kalıcı kurulum, sürüm yükseltme ve gerçek sistemlere teslim denenmedi. Ayrı `make test-api`, `make test-e2e` ve `make test-full` bu adımda tekrarlanmadı.
 
-#### M6.2 — Yerel GitOps inceleme taslağı
+#### M6.2 — Yerel GitOps inceleme taslağı (tamamlandı)
 
 **Yöntem** [`make review`](README.md#prepare-a-local-review-for-b) temiz Git çalışma alanında HEAD kimliğini ve başlangıç sürümünden B'ye geçiş farkını alır. [Deney betiği](test/sandbox/patches.sh) iki Kind deneyinde de üç manifesti bu commit'in Git nesnelerinden okur. Kyverno ve canlı Pod doğrulaması korunur. Deney sonunda commit ve çalışma alanı yeniden kontrol edilir. Eski bir PASS raporundan taslak üretilmez.
 
 **Çıktı** Yalnızca beş kontrol birlikte geçerse [inceleme metni](internal/evidence/review.go) ortak `report.md` dosyasına eklenir. YAML farkı, A'nın açılmama nedeni, B'nin ölçümleri ve sınırları, imaj ve manifest özetleri ile iki deneyin bağlantıları bulunur. `verdict.json` kaynak commit'ini ve iki deneyin kanıt özetini içerir.
 
-**Geçerlilik** Terminalin verdiği `make check-review RUN=kv-...` komutu mevcut HEAD'i, kaynak farkını, her iki deneyin JSON ve Markdown dosyalarını ve ortak raporu yeniden kontrol eder. Yeni commit veya değişmiş kanıtla doğrulama geçmez. Raporlar Git dışında tutulur. Canlı kabul kontrolü aynı commit'te `make review` ile üretilen taslağın `make check-review` ile doğrulanması ve iki geçici ortamın temizlenmesidir. Commit'i değiştirmemek için deney kimlikleri yerel raporda kalır.
+**Geçerlilik** Terminalin verdiği `make check-review RUN=kv-...` komutu mevcut HEAD'i, kaynak farkını, her iki deneyin JSON ve Markdown dosyalarını ve ortak raporu yeniden kontrol eder. Yeni commit veya değişmiş kanıtla doğrulama geçmez. Raporlar Git dışında tutulur. Canlı kabul kontrolü aynı commit'te `make review` ile üretilen taslağın `make check-review` ile doğrulanması ve iki geçici ortamın temizlenmesidir. Tam raporlar yerel makinede kalır. [M6.2 ölçümleri](docs/experiments/readonly-root-filesystem.md#review-example-on-2026-12-31) ilgili commit'e bağlı geçmiş bir örnektir.
 
 **Kontroller** [Geçici Git depolarındaki testlerde](cmd/runner/review_test.go) geçerli taslak, eksik veya yavaş toparlanma, deney sırasında değişen kaynak, sonradan değişen dosyalar, Markdown'a yansımayan ölçüm değişikliği ve aynı dosyalarla yeni commit sınandı. `make test`, `make test-proposals`, `make test-kyverno`, `make verify-chart`, `make verify-api`, entegrasyon ve yarış testleri, vet, derleme, modül, biçim ve Bash kontrolleri geçti.
 
 **Sınırlar** Commit yalnızca manifest kaynağını tanımlar. Çalışan imajın özeti ayrıca kaydedilir. İmajın derleme kaynağı, uzak dal ve yerel dosyaları birlikte değiştirebilen kişilere karşı bütünlük doğrulanmaz. GitHub'a PR açılmaz, üretim ortamına dağıtım yapılmaz. Bu adımda operatörün `make test-handoff` ve ayrı `make test-e2e` deneyleri tekrarlanmadı.
 
+#### M6.3 — Belgeler, lisans ve son doğrulama (tamamlandı)
+
+[README](README.md) kurulumdan ilk deneye kadar gereken komutları ve beklenen sonuçları gösterir. [Mimari rehberi](docs/architecture.md) istek akışını, görev dağılımını, kesintileri ve yetki sınırlarını açıklar. [Deney rehberi](docs/experiments.md) tekrar adımlarını ve eşikleri, [ölçüm kaydı](docs/experiments/readonly-root-filesystem.md) sonuçları ve kısıtları içerir. M0'da kararlaştırılan [Apache-2.0](LICENSE) metni eklendi.
+
+**Uçtan uca test** `make test-e2e` beş geçici Kind ortamında geçti. Sabit ve üretilen manifestler aynı gözlemleri verdi. İlk yama FAIL, ikinci yama PASS aldı. Sağlıksız başlangıçta sonuçlar INCONCLUSIVE kaldı. İzin dışı dizin ve tüm manifestlerdeki grup değişikliği kurulumdan önce engellendi.
+
+**Operatör testi** İlk `make test-handoff` çalıştırmasında yeniden başlatma sonrasında Pod kimliği alınamadı. Bu sırada kesilen deney temizlendi ve INCONCLUSIVE kaydedildi. İlk Pod listesinin içeriği saklanmadığı için geçiş anındaki kesin neden bilinmiyor. [Test betiği](test/operator/handoff.sh) artık önceki UID kaybolana ve tek yeni Pod hazır olana kadar süre sınırıyla bekliyor. [Yerel test](test/operator/controller_test.sh) geçişi, belirsiz kimliği, yanlış hesabı, ana makine bağlantısını ve API hatasını kapsıyor.
+
+**Tekrar sonucu** `make test-handoff` ile `kv-bc046abc-0e0` yönetim ortamında hesap izinleri, controller Pod'unun değişmesi, çalıştırıcının yeniden başlaması, istek iptali ve Helm'in kaldırılması geçti. `kv-bcea27d8cd97` aynı kimlikle tamamlandı. A FAIL, B PASS aldı. Kesilen iki deneyde olumlu sonuç yayımlanmadı. Geçici ortamlar temizlendi.
+
+**Diğer kontroller** `make tools`, `make doctor`, `make test`, `make test-verdict`, `make test-proposals`, `make test-kyverno`, `make verify-chart`, `make verify-api`, `go test -count=1 -race -tags=integration ./...`, `go vet -tags=integration,kind ./...`, derleme, modül, biçim ve Bash kontrolleri geçti. Bu aşamada araç ve imaj önbellekleri kullanıldı. Sıfırdan indirme, ayrı `make test-image`, `make test-api` ve M4'ün özel Kind deneyleri tekrar çalıştırılmadı.
+
 **M6 kabul kontrolleri**
 
 - [x] Yerel Helm kurulumu, sınırlı RBAC ve kaldırma.
-- [ ] İsteğe bağlı GitHub PR teslimi için ayrı yetki onayı al. Production'a otomatik dağıtım yok.
 - [x] Yerel GitOps taslağına manifest farkı, ölçümler ve sınırlamaları ekle. Kaynak veya kanıt değiştiğinde taslağı reddet.
-- [ ] README, kurulum, mimari, tekrar edilebilir demo, gerçek benchmark yöntemi, testler ve lisans.
-- [ ] CV ve GitHub'da yalnız gerçekleştirilmiş özellikleri/ölçümleri belirt; özgünlük iddialarını ayrıca araştır.
+- [x] README, kurulum, mimari, tekrar edilebilir demo, gerçek benchmark yöntemi, testler ve lisans.
+- [x] Portföy özetini ve GitHub belgelerini uygulanmış özellikler ve kayıtlı gözlemlerle sınırla. Özgünlük veya genel performans üstünlüğü iddiası yok.
 
-## 5. Açık kararlar
+## 5. MVP dışında kalan kararlar
+
+- GitHub'a PR gönderimi isteğe bağlıdır ve ayrı yetki onayı gerektirir. Yerel inceleme taslağıyla teslim tamamlandı. Dağıtım yapılmaz.
 
 - AI sağlayıcısı henüz seçilmedi. M4.2 yerel deneyinde ilk yamadan sonra en fazla bir düzeltme var. M5.1 gecikme, M5.2 toparlanma ve M5.3 kaynak eşikleri yalnızca yerel demoya ait.
 
@@ -650,5 +647,6 @@ Başlatıcı çalıştırıcıyı durdurdu ve bekleyen istek kalmadığını do�
 | 2026-12-29 | M5.4 tamamlandı | İki eşleşen Kind deneyinde beş kontrol geçti. B için tek PASS ve iki kaynak rapora bağlantı üretildi. |
 | 2026-12-31 | M6.1 tamamlandı | Helm kurulumu ve kaldırma, iki hesabın yetkileri ve üç canlı istek doğrulandı. Dört Kind ortamı temizlendi. |
 | 2026-12-31 | M6.2 | Git'teki aynı manifest sürümünü iki deneyde kullanarak yerel inceleme taslağı üretme ve sonradan doğrulama eklendi. |
+| 2026-12-31 | M6.3 ve yerel MVP tamamlandı | Lisans, kurulum ve mimari rehberleri eklendi. Beş uçtan uca senaryo ve üç operatör senaryosu geçti. |
 
-**Sıradaki adım** M6.3'te kurulum, mimari, demo ve ölçüm belgelerini gözden geçir. M0'da seçilen Apache-2.0 lisansının dosyası henüz eklenmedi. GitHub PR teslimi ayrıca onaylanana kadar yerel taslakla sınırlı.
+**Kapanış** İlk sürümün yerel demo hedefleri tamamlandı. Hızlı doğrulama için `make test-patches`, operatör için `make test-handoff`, temiz bir Git sürümünde beş kontrol ve inceleme taslağı için `make review` kullanılır. Yeni iş yükleri ve dış sistemlere teslim ayrı kapsam kararlarıdır.

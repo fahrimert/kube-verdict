@@ -39,25 +39,25 @@ then checks the allowed manifest changes and runs the local Kyverno CLI on
 each Deployment input before submitting it. Make installs the pinned CLI
 on the first runner build. The runner prints verdicts after teardown.
 Use `make test-patches` to also assert the documented outcomes.
-Use `make test-feedback` for the [local revision experiment](../../README.md#try-a-single-local-revision).
+Use `make test-feedback` for the [local revision experiment](../../docs/experiments.md#try-a-single-local-revision).
 It generates A at startup and can generate B once, after the runner
 verifies A's failure. The sandbox waits up to 15 seconds for the reply
 after removing A. It never reads the checked-in B in this mode.
 Use `make test-comparison` to run a single attempt followed by the local
 revision experiment in a fresh cluster. The first sandbox stops after A.
-The [paired report](../../README.md#compare-one-attempt-with-one-revision)
+The [paired report](../../docs/experiments.md#compare-one-attempt-with-one-revision)
 links to the two individual runs.
 Use `make test-load` with an up-to-date demo image for the
-[fixed local HTTP workload](../../README.md#compare-response-times-under-load).
+[fixed local HTTP workload](../../docs/experiments.md#compare-response-times-under-load).
 It uses the existing deny policy. The client runs in the demo container,
 targets only loopback and does not follow redirects. The sandbox checks
 the 100m CPU and 64Mi memory limits before starting it and verifies Pod
 identity, image, restart count and readiness afterwards.
 Use `make test-resources` with the rebuilt image to run the same workload
-and [sample the server process](../../README.md#compare-server-cpu-and-memory).
+and [sample the server process](../../docs/experiments.md#compare-server-cpu-and-memory).
 Only explicit loopback requests to `/smoke` ask for counters. The test
 uses the existing network policy and requires no additional permissions.
-Use `make test-recovery` for the [Pod recovery check](../../README.md#measure-pod-recovery).
+Use `make test-recovery` for the [Pod recovery check](../../docs/experiments.md#measure-pod-recovery).
 It only targets the healthy baseline and B in `kube-verdict-test`. The
 [ownership checks](recovery.jq) require one Deployment, one ReplicaSet
 and one Pod before the deletion and after the replacement probe. Each

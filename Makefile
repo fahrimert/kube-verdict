@@ -177,6 +177,7 @@ verify-chart:
 	bash test/operator/chart.sh
 
 test-handoff: verify-chart controller runner verify-api
+	bash test/operator/controller_test.sh
 	timeout 1200 bash test/sandbox/run.sh control
 
 prerequisites:
