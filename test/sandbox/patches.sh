@@ -12,6 +12,18 @@ check_candidates() {
         jq -L test/sandbox -es 'include "demo"; allowed_manifests' >/dev/null
 }
 
+# Reviews read immutable Git blobs. Ordinary demo runs still use local files.
+demo_input() {
+    local path="deploy/demo/$1.yaml" commit=$2
+    if [[ -z $commit ]]; then
+        k -n "$ns" create --dry-run=client -f "$path" -o json
+    else
+        [[ $commit =~ ^[0-9a-f]{40}$ ]] || return 1
+        git --no-replace-objects cat-file blob "$commit:$path" |
+            k -n "$ns" create --dry-run=client -f - -o json
+    fi
+}
+
 compare_patches() {
     local scenario deadline pod uid image_id ready restarts exit_code checks check_status manifest
     local snapshot="$dir/pod.json"
@@ -19,7 +31,7 @@ compare_patches() {
     local -A inputs
     local assessment expected revision samples deployment recovery
     if [[ $1 == recovery ]]; then source test/sandbox/recovery.sh; fi
-    inputs[baseline]=$(k -n "$ns" create --dry-run=client -f deploy/demo/baseline.yaml -o json)
+    inputs[baseline]=$(demo_input baseline "${2:-}")
     local stages=(baseline candidate-a)
     if [[ $1 != single ]]; then stages+=(candidate-b); fi
     if [[ $1 == feedback || $1 == single ]]; then
@@ -29,7 +41,7 @@ compare_patches() {
             jq -L test/sandbox -es 'include "demo"; allowed_initial' >/dev/null || return 41
     else
         for scenario in candidate-a candidate-b; do
-            inputs[$scenario]=$(k -n "$ns" create --dry-run=client -f "deploy/demo/$scenario.yaml" -o json)
+            inputs[$scenario]=$(demo_input "$scenario" "${2:-}")
         done
         check_candidates "${inputs[baseline]}" "${inputs[candidate-a]}" "${inputs[candidate-b]}" || return 41
         readonly -A inputs

@@ -184,5 +184,5 @@ if [[ $mode == patches ]]; then
     # Keep the verified namespace and default-deny policy, but remove its probe.
     k -n "$ns" delete pod probe --grace-period=3 --wait --timeout=45s
     source test/sandbox/patches.sh
-    compare_patches "${3:-fixed}"
+    compare_patches "${3:-fixed}" "${4:-}"
 fi

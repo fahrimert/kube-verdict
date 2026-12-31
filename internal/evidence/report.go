@@ -36,6 +36,7 @@ type Feedback struct {
 }
 
 type Report struct {
+	SourceCommit  string              `json:"source_commit,omitempty"`
 	Resources     *ResourceComparison `json:"resources,omitempty"`
 	Recovery      *RecoveryComparison `json:"recovery,omitempty"`
 	Load          *LoadComparison     `json:"load,omitempty"`

@@ -20,6 +20,7 @@ import (
 )
 
 type options struct {
+	commit     string
 	resources  bool
 	recovery   bool
 	load       bool
@@ -29,6 +30,15 @@ type options struct {
 }
 
 func main() {
+	review := flag.Bool("review", false, "draft a local review after two matching runs on committed manifests")
+	var check string
+	flag.Func("check-review", "verify the review for a resource run ID against HEAD and local reports", func(value string) error {
+		if value == "" {
+			return fmt.Errorf("resource run ID required")
+		}
+		check = value
+		return nil
+	})
 	full := flag.Bool("test-full", false, "combine the fixed demo checks for B in two sequential Kind runs")
 	resources := flag.Bool("test-resources", false, "measure server CPU per request and sampled RSS under the fixed demo load")
 	recovery := flag.Bool("test-recovery", false, "delete one verified demo Pod each for baseline and B and measure recovery")
@@ -49,18 +59,21 @@ func main() {
 	var err error
 	switch {
 	case flag.NArg() != 0 || (requested && *worker) ||
-		((*full || *paired || *load || *recovery || *resources) && flag.NFlag() != 1) ||
+		((*review || check != "" || *full || *paired || *load || *recovery || *resources) && flag.NFlag() != 1) ||
 		((*feedback || *expectDemo) && (requested || *worker)) ||
 		(!*worker && (*controlName != "" || *namespaceUID != "")):
 		flag.Usage()
 		os.Exit(2)
-	case *full, *paired:
+	case *full, *paired, *review, check != "":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		if *full {
-			err = testFull(ctx, os.Stdout)
-		} else {
+		switch {
+		case *paired:
 			err = compareFeedback(ctx, os.Stdout)
+		case *review, check != "":
+			err = reviewDemo(ctx, check, os.Stdout)
+		default:
+			err = testFull(ctx, os.Stdout, nil)
 		}
 	case *worker:
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -103,6 +116,7 @@ func experiment(parent context.Context, id string, timeout time.Duration, opts o
 	defer cancel()
 
 	report := evidence.NewWithTimeout(id, time.Now(), timeout)
+	report.SourceCommit = opts.commit
 	cmd := exec.CommandContext(ctx, "bash", "test/sandbox/run.sh", "patches", report.RunID)
 	// Let the sandbox's EXIT trap clean up the cluster on cancellation.
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
@@ -128,6 +142,9 @@ func experiment(parent context.Context, id string, timeout time.Duration, opts o
 		} else if opts.recovery {
 			report.Recovery = &evidence.RecoveryComparison{}
 			cmd.Args = append(cmd.Args, "recovery")
+		}
+		if opts.commit != "" {
+			cmd.Args = append(cmd.Args, opts.commit)
 		}
 		data, sandboxErr = cmd.Output()
 	}

@@ -68,6 +68,10 @@ Use `make test-full` for a [combined decision](../../README.md#get-one-verdict-f
 It runs the resource and recovery experiments in that order. Each has its
 own ten-minute timeout and cleanup. A failed or incomplete first run stops
 the sequence before any recovery test.
+Use `make review` for the same two runs with the three manifest inputs
+pinned to Git blobs from a clean local commit. A successful run adds
+a [local review](../../README.md#prepare-a-local-review-for-b) to the
+combined report. Other modes continue reading the working tree.
 Use `make test-e2e` to compare the checked-in and locally generated
 candidates in separate clusters. Three more runs cover an intentionally
 unhealthy baseline, a disallowed mount and a change to the group ID in

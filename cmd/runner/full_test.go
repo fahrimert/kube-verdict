@@ -89,7 +89,7 @@ printf '{"cleaned":"%s"}\n' "$2"
 				}
 			}
 			var out bytes.Buffer
-			err := testFull(t.Context(), &out)
+			err := testFull(t.Context(), &out, nil)
 			if (err != nil) != (tc.want != pass) || !strings.Contains(out.String(), "Final candidate-b: "+string(tc.want)) {
 				t.Fatalf("unexpected outcome %v\n%s", err, out.String())
 			}

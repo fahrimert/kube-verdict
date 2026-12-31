@@ -6,7 +6,7 @@
 
 **Çalışma adı** KubeVerdict (Kanıtlı Yama, önceki çalışma adı PatchProof)
 
-**Durum** 31 Aralık 2026 — M6.1 tamamlandı. [Helm paketi](charts/kube-verdict) geçici Kind ortamında `make test-handoff` ile kurulup kaldırıldı. Sınırlı yetkiler, kesintiler ve iptal canlı testte doğrulandı.
+**Durum** 31 Aralık 2026 — M6.2 kapsamında [yerel inceleme taslağı](README.md#prepare-a-local-review-for-b) ve kaynak değişikliği kontrolü eklendi. GitHub PR teslimi ayrı onaya bağlı.
 
 **Çalışma biçimi** Codex rutin teknik kararları alır, küçük adımlarla geliştirir, test eder ve her tamamlanan aşamayı GitHub'a gönderir. Mert ile birlikte incelemek için değişikliğin amacını, kanıtları ve sınırlarını kısaca açıklar.
 
@@ -591,11 +591,23 @@ Başlatıcı çalıştırıcıyı durdurdu ve bekleyen istek kalmadığını do�
 
 **Sınırlar** Deneme tek kullanımlık yerel yönetim ortamında tek Helm kurulumu içindir. Kalıcı kurulum, sürüm yükseltme ve gerçek sistemlere teslim denenmedi. Ayrı `make test-api`, `make test-e2e` ve `make test-full` bu adımda tekrarlanmadı.
 
+#### M6.2 — Yerel GitOps inceleme taslağı
+
+**Yöntem** [`make review`](README.md#prepare-a-local-review-for-b) temiz Git çalışma alanında HEAD kimliğini ve başlangıç sürümünden B'ye geçiş farkını alır. [Deney betiği](test/sandbox/patches.sh) iki Kind deneyinde de üç manifesti bu commit'in Git nesnelerinden okur. Kyverno ve canlı Pod doğrulaması korunur. Deney sonunda commit ve çalışma alanı yeniden kontrol edilir. Eski bir PASS raporundan taslak üretilmez.
+
+**Çıktı** Yalnızca beş kontrol birlikte geçerse [inceleme metni](internal/evidence/review.go) ortak `report.md` dosyasına eklenir. YAML farkı, A'nın açılmama nedeni, B'nin ölçümleri ve sınırları, imaj ve manifest özetleri ile iki deneyin bağlantıları bulunur. `verdict.json` kaynak commit'ini ve iki deneyin kanıt özetini içerir.
+
+**Geçerlilik** Terminalin verdiği `make check-review RUN=kv-...` komutu mevcut HEAD'i, kaynak farkını, her iki deneyin JSON ve Markdown dosyalarını ve ortak raporu yeniden kontrol eder. Yeni commit veya değişmiş kanıtla doğrulama geçmez. Raporlar Git dışında tutulur. Canlı kabul kontrolü aynı commit'te `make review` ile üretilen taslağın `make check-review` ile doğrulanması ve iki geçici ortamın temizlenmesidir. Commit'i değiştirmemek için deney kimlikleri yerel raporda kalır.
+
+**Kontroller** [Geçici Git depolarındaki testlerde](cmd/runner/review_test.go) geçerli taslak, eksik veya yavaş toparlanma, deney sırasında değişen kaynak, sonradan değişen dosyalar, Markdown'a yansımayan ölçüm değişikliği ve aynı dosyalarla yeni commit sınandı. `make test`, `make test-proposals`, `make test-kyverno`, `make verify-chart`, `make verify-api`, entegrasyon ve yarış testleri, vet, derleme, modül, biçim ve Bash kontrolleri geçti.
+
+**Sınırlar** Commit yalnızca manifest kaynağını tanımlar. Çalışan imajın özeti ayrıca kaydedilir. İmajın derleme kaynağı, uzak dal ve yerel dosyaları birlikte değiştirebilen kişilere karşı bütünlük doğrulanmaz. GitHub'a PR açılmaz, üretim ortamına dağıtım yapılmaz. Bu adımda operatörün `make test-handoff` ve ayrı `make test-e2e` deneyleri tekrarlanmadı.
+
 **M6 kabul kontrolleri**
 
 - [x] Yerel Helm kurulumu, sınırlı RBAC ve kaldırma.
 - [ ] İsteğe bağlı GitHub PR teslimi için ayrı yetki onayı al. Production'a otomatik dağıtım yok.
-- [ ] GitOps PR'a manifest diff, gerçek evidence ve sınırlamalar dahil et; stale source/commit kontrolünü planla.
+- [x] Yerel GitOps taslağına manifest farkı, ölçümler ve sınırlamaları ekle. Kaynak veya kanıt değiştiğinde taslağı reddet.
 - [ ] README, kurulum, mimari, tekrar edilebilir demo, gerçek benchmark yöntemi, testler ve lisans.
 - [ ] CV ve GitHub'da yalnız gerçekleştirilmiş özellikleri/ölçümleri belirt; özgünlük iddialarını ayrıca araştır.
 
@@ -637,5 +649,6 @@ Başlatıcı çalıştırıcıyı durdurdu ve bekleyen istek kalmadığını do�
 | 2026-12-29 | M5.3 tamamlandı | Sunucunun CPU ve bellek tüketimi yük testiyle birlikte ölçüldü. B iki planlı deneyde de yerel sınırlar içinde kaldı. |
 | 2026-12-29 | M5.4 tamamlandı | İki eşleşen Kind deneyinde beş kontrol geçti. B için tek PASS ve iki kaynak rapora bağlantı üretildi. |
 | 2026-12-31 | M6.1 tamamlandı | Helm kurulumu ve kaldırma, iki hesabın yetkileri ve üç canlı istek doğrulandı. Dört Kind ortamı temizlendi. |
+| 2026-12-31 | M6.2 | Git'teki aynı manifest sürümünü iki deneyde kullanarak yerel inceleme taslağı üretme ve sonradan doğrulama eklendi. |
 
-**Sıradaki adım** M6.2'de GitOps incelemesi için yerel taslağı planla. Manifest farkını ölçümle ilişkilendir, kaynak veya commit değişince eski kanıt kullanımını önle. GitHub'da PR açma ayrı onaya bağlı. M0'da seçilen Apache-2.0 lisansının dosyası henüz eklenmedi.
+**Sıradaki adım** M6.3'te kurulum, mimari, demo ve ölçüm belgelerini gözden geçir. M0'da seçilen Apache-2.0 lisansının dosyası henüz eklenmedi. GitHub PR teslimi ayrıca onaylanana kadar yerel taslakla sınırlı.

@@ -233,6 +233,36 @@ against the current measurements before deciding. It never selects old
 runs from disk. This [local experiment](docs/experiments/readonly-root-filesystem.md#combined-verdict-for-b)
 does not deploy the patch to your cluster or estimate cloud costs.
 
+## Prepare a local review for B
+
+With [local setup](#run-the-operator-demo), Git and a clean checkout,
+run `make review`. This starts a fresh [full test](#get-one-verdict-for-b).
+Both sandboxes read the three demo YAML files directly from the same
+local Git commit. The runner checks the checkout again before publication.
+
+Only a combined `PASS` adds a review draft to
+`reports/full-<first-run-id>/report.md`. It includes the baseline-to-B
+diff, the reason A failed, measurements and limits, the runtime image
+digest, links to both local reports and the scope of the experiment.
+A failed or incomplete test cannot produce a draft.
+
+Use the exact verification command printed by the runner, for example
+
+```sh
+make check-review RUN=kv-0123456789ab
+```
+
+This local check starts no cluster. It compares the saved draft and
+verdict with the current commit, diff and both evidence bundles.
+A changed report, a dirty checkout or a new commit invalidates the review.
+Run `make review` again on the desired clean commit.
+
+The commit identifies the manifest source. The image digest identifies
+the tested binary independently. The runner does not prove how the image
+was built, check a remote branch, open a PR or apply changes to Git.
+The checksum detects accidental changes in trusted local storage. Anyone
+who controls all the files can also replace the checksum.
+
 ## Compare response times under load
 
 With the [local prerequisites](#run-the-operator-demo) installed, rebuild
